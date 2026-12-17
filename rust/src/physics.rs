@@ -89,8 +89,8 @@ impl Lines {
                         out.j2.push(j2);
                         out.wavelength.push(l);
                         out.amplitude.push(fc * hl / l.powi(5));
-                        out.e_vib_pop.push(OMEGA_E_B3P * fv1 - OMEGA_CHI_B3P * fv1 * fv1);
-                        out.e_rot_pop.push(B_B3P * fj1 * (fj1 + 1.0));
+                        out.e_vib_pop.push(OMEGA_E_C3P * fv1 - OMEGA_CHI_C3P * fv1 * fv1);
+                        out.e_rot_pop.push(B_C3P * fj1 * (fj1 + 1.0)); // population de l'état haut C
                     }
                 }
             }
