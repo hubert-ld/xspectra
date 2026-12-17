@@ -8,4 +8,6 @@ Modules :
     visualization -- figures
     bin           -- interface en ligne de commande (`xspectra`)
 """
-__version__ = "0.2.0"
+__version__ = "0.3.0.dev0"
+
+from xspectra._backend import get_backend, set_backend  # noqa: E402,F401

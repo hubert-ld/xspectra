@@ -1,0 +1,23 @@
+[package]
+name = "xspectra-core"
+version = "0.2.0"
+edition = "2024"
+description = "Rust core of xspectra: N2 second positive system synthesis and spectrum fitting"
+license = "LGPL-3.0-only"
+publish = false
+
+[lib]
+name = "xspectra_core"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# activée par maturin ; sans elle, `cargo test` peut se lier sans libpython
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+numpy = "0.30.0"
+pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

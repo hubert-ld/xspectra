@@ -31,3 +31,8 @@ dist/
 # Claude Code (local)
 CLAUDE.md
 .claude/settings.local.json
+
+# Rust / maturin (les artefacts vont dans ~/.cache/xspectra/target)
+target/
+*.so
+*.whl

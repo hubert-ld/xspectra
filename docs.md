@@ -480,6 +480,18 @@ Spectre non normalisé à partir d'une liste de raies. Avec `cache_key`, la matr
 
 ![spectre_simulation](./pictures/spectrum_simulation.png)
 
+## Moteur de calcul (numpy ou Rust)
+
+Si le paquet `xspectra-core` (dossier `rust/`, `pip install ./rust`) est installé, les spectres des modèles et profils intégrés ainsi que `get_best_fit` (avec `get_spectrum` ou `get_whole_spectrum`) sont calculés en Rust ; sinon numpy est utilisé. Les deux donnent les mêmes résultats à 1e-11 près.
+
+```python
+import xspectra
+xspectra.get_backend()          # "rust" ou "numpy"
+xspectra.set_backend("numpy")   # ou variable d'environnement XSPECTRA_BACKEND=numpy
+```
+
+Le cœur Rust expose aussi `xspectra_core.LineList(v_pairs, nb_rot_levels=60)` avec `spectrum(...)`, `spectra(wavelengths, params)` (plusieurs spectres d'un coup, `params` de forme (n, 5) : T_vib, T_rot, σ, décalage, étirement) et `fit(...)`.
+
 ## Ajustement
 
 ### `compute_score_fit(spectrum, fit, method="sum_squares")`

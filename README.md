@@ -22,6 +22,17 @@ pip install -e ".[atom]"        # [atom] adds astropy/astroquery for NIST querie
 
 Python ≥ 3.10. Run the tests with `pip install -e ".[dev]"` then `pytest`.
 
+### Optional Rust core
+
+The `rust/` folder contains `xspectra-core`, a Rust extension (PyO3) that computes the line list, synthesizes spectra and runs the whole coordinate-descent fit natively. It needs a Rust toolchain ([rustup](https://rustup.rs)):
+
+```bash
+pip install ./rust      # builds and installs xspectra-core
+pip install -e .
+```
+
+xspectra uses it automatically when it is installed and falls back to numpy otherwise. Force a backend with `XSPECTRA_BACKEND=numpy|rust|auto` or `xspectra.set_backend("numpy")`; `xspectra.get_backend()` tells which one is active. Built-in line shapes (`gaussian`, `lorentzian`, `voigt`, `creneau`, `trapzezoidal`) and the built-in models (`get_spectrum`, `get_whole_spectrum`) go through Rust; custom shapes or models use numpy.
+
 ## Usage
 
 See the notebooks in [`examples/`](examples) (`simulation`, `Temperature_analysis`, `atom_lights`) and the [documentation](docs.md).
@@ -57,17 +68,19 @@ Two fitting routines are available:
 - `get_best_fit`: coordinate descent, one bounded 1-D Brent search per parameter and per pass;
 - `fit_spectrum`: a few coordinate-descent passes, then a joint least-squares refinement (`scipy.optimize.least_squares`) that accounts for correlations between parameters and returns 1σ uncertainties.
 
-### Performance (v0.2)
+### Performance
 
-The line list is computed once (vectorized, cached), and the line-profile matrix is cached, so changing only the temperatures costs a single matrix-vector product.
+The line list is computed once (vectorized, cached), and the line profiles are cached, so changing only the temperatures costs a single weighted sum. The Rust core also truncates fast-decaying profiles at ±8σ and runs the whole fit natively.
 
-| Operation (1024-point spectrum) | v0.1 | v0.2 |
-| --- | ---: | ---: |
-| `get_whole_spectrum` | 9.6 ms | 0.76 ms (0.03 ms if only temperatures change) |
-| `get_spectrum` (R band, 297 points) | 0.9 ms | 0.01 ms |
-| 5-parameter fit with `get_whole_spectrum` | 9.8 s | 0.1 s |
+| Operation (1024-point spectrum, Apple Silicon) | v0.1 | numpy (v0.2) | Rust core |
+| --- | ---: | ---: | ---: |
+| `get_whole_spectrum`, new broadening | 9.6 ms | 0.72 ms | 0.07 ms |
+| `get_whole_spectrum`, only temperatures change | 9.6 ms | 0.03 ms | 0.02 ms |
+| R-band fit (`get_best_fit`, 3 parameters) | 0.45 s | 16 ms | 3 ms |
+| 5-parameter fit with `get_whole_spectrum` | 9.8 s | 94 ms | 15 ms |
+| `fit_spectrum` (joint least squares) | – | 116 ms | 20 ms |
 
-The vectorized spectra match the v0.1 line-by-line implementation to 1e-11 (see `tests/`).
+Both backends match the v0.1 line-by-line implementation to 1e-11 (see `tests/`).
 
 ### Changes in fit results compared with v0.1
 
@@ -100,7 +113,8 @@ All options: `xspectra --help` or the [documentation](docs.md#bin).
   - `atom`: NIST queries and line identification
   - `visualization`: plots
   - `bin`: command-line tool
-- `tests/`: pytest suite (comparison with the v0.1 reference implementation, fits on synthetic spectra, CLI)
+- `rust/`: optional Rust core (`xspectra-core`, PyO3 + maturin)
+- `tests/`: pytest suite, run with both backends (comparison with the v0.1 reference implementation, Rust vs numpy, fits on synthetic spectra, CLI)
 - `examples/`: notebooks, data (`data/`), figures (`res/`), PDF exports (`pdf/`)
 - `pictures/`: images used in this README
 - `docs.md`: function reference
@@ -141,7 +155,7 @@ pip install -e ".[atom]"
 - `get_best_fit` : descente par coordonnées (recherche de Brent bornée par paramètre) ;
 - `fit_spectrum` : descente par coordonnées puis moindres carrés joints, avec incertitudes à 1σ.
 
-La version 0.2 calcule la liste des raies une seule fois et garde en cache la matrice des profils : un ajustement complet à 5 paramètres passe de 9,8 s à 0,1 s, avec des spectres identiques à la version 0.1 à 1e-11 près.
+La version 0.2 calcule la liste des raies une seule fois et garde en cache la matrice des profils : un ajustement complet à 5 paramètres passe de 9,8 s à 0,1 s, avec des spectres identiques à la version 0.1 à 1e-11 près. Le cœur Rust optionnel (`pip install ./rust`) descend à 15 ms ; il est utilisé automatiquement s'il est installé (`XSPECTRA_BACKEND=numpy` pour forcer numpy).
 
 Les bugs de `get_best_fit` de la v0.1 (élargissement jamais ajusté, T_rot ajustée avec un élargissement forcé à 0,1 nm, T_vib absente du score) sont corrigés : les T_rot obtenues par ajustement sur les spectres d'exemple augmentent (253 K → 332 K sur `1.txt`).
 

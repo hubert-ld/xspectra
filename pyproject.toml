@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xspectra"
-version = "0.2.0"
+version = "0.3.0.dev0"
 description = "Spectral analysis of nitrogen plasma: N2 second positive system simulation, temperature fits, atomic line identification."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -28,6 +28,8 @@ dependencies = [
 
 [project.optional-dependencies]
 atom = ["astropy>=5.0", "astroquery>=0.4.7"]
+# cœur Rust : `pip install ./rust` (paquet xspectra-core, non publié)
+fast = ["xspectra-core>=0.2"]
 dev = ["pytest>=7"]
 
 [project.scripts]

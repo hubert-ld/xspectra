@@ -168,6 +168,26 @@ def minimize_1d(f, a, b, tol=1e-5):
     return res.x
 
 
+def _rust_fit(wavelengths, spectrum, params, ranges, nb_steps, model_function, score_method):
+    """Délègue get_best_fit au cœur Rust pour les modèles intégrés, sinon None."""
+    from xspectra import _backend
+    from xspectra import simulation as _sim
+    if not _backend.use_rust() or score_method not in ("sum_squares", "sum_abs", "sum_squares_log"):
+        return None
+    if model_function is _sim.get_spectrum:
+        lines, in_range = _sim._rust_line_list(((0, 0),), 60, (0,), 1), False
+    elif model_function is _sim.get_whole_spectrum:
+        v_pairs = tuple((a, b) for a in range(5) for b in range(5))
+        lines, in_range = _sim._rust_line_list(v_pairs, 60, (0,), 1), True
+    else:
+        return None
+    init = [float(params[k]) for k in ("T_vib", "T_rot", "sigma_exp", "w_decalage", "w_scale")]
+    rng = [None if r is None else (float(r[0]), float(r[1])) for r in ranges]
+    score, values, history, _ = lines.fit(np.ascontiguousarray(wavelengths), np.ascontiguousarray(spectrum),
+                                          init, rng, nb_steps=nb_steps, in_range_only=in_range, score=score_method)
+    return score, values, history
+
+
 def get_best_fit(wavelengths, spectrum, T_el=1_000, T_vib=907, T_rot=1_000, elargissement=0.1, w_decalage=0, w_scale=1, w_scale_range=None, T_vib_range=None,T_rot_range=None, elargissement_range=None, w_decalage_range=None, verbose=False, nb_steps=10, modelisation_spectrum_function=get_spectrum, score_method="sum_squares"):
     """
     Ajuste le spectre simulé sur `spectrum` par descente par coordonnées.
@@ -189,6 +209,15 @@ def get_best_fit(wavelengths, spectrum, T_el=1_000, T_vib=907, T_rot=1_000, elar
     wavelengths = np.asarray(wavelengths, dtype=float)
     spectrum = np.asarray(spectrum, dtype=float)
     params = dict(T_vib=T_vib, T_rot=T_rot, sigma_exp=elargissement, w_decalage=w_decalage, w_scale=w_scale)
+
+    rust = _rust_fit(wavelengths, spectrum, params, [T_vib_range, T_rot_range, elargissement_range,
+                     w_decalage_range, w_scale_range], nb_steps, modelisation_spectrum_function, score_method)
+    if rust is not None:
+        score, values, history = rust
+        if verbose:
+            for i, (sc, v) in enumerate(history):
+                print(f"Iteration {i+1:3d} | Score: {sc:8.3f} | Elargissement: {v[2]:6.3f} nm | T_vib = {v[0]:6.0f} | T_rot: {v[1]:6.0f} K | Scale {v[4]:1.8f} | Décalage: {v[3]:4.4f} nm")
+        return score, values[0], values[1], values[2], values[3], values[4]
 
     def score_of(p):
         model = modelisation_spectrum_function(p["w_scale"] * wavelengths + p["w_decalage"], T_el=T_el,

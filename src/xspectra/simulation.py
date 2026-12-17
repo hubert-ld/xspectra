@@ -16,6 +16,8 @@ import numpy as np
 import scipy as sp
 from scipy import constants as const
 
+from xspectra import _backend
+
 
 # Constantes cf Ochkin
 T_C3P = 89136.9 # cm-1
@@ -255,6 +257,26 @@ def voigt(X, mu, sigma=0.1, gamma=0.1):
     return gaussian(X, mu, sigma) * lorentzian(X, mu, gamma)
 
 
+# Profils connus du cœur Rust (les autres passent par numpy)
+_RUST_SHAPES = {gaussian: "gaussian", lorentzian: "lorentzian", voigt: "voigt",
+                creneau: "creneau", trapzezoidal: "trapezoidal"}
+
+
+@lru_cache(maxsize=64)
+def _rust_line_list(v_pairs, nb_rot_levels, sign_states, n_sigma):
+    return _backend.core.LineList(list(v_pairs), nb_rot_levels, [float(s) for s in sign_states], n_sigma)
+
+
+def _rust_shape(shape):
+    """Nom du profil pour le cœur Rust, ou None si numpy doit être utilisé."""
+    if not _backend.use_rust():
+        return None
+    try:
+        return _RUST_SHAPES.get(shape)
+    except TypeError:  # objet non hachable
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Liste de raies vectorisée
 # ---------------------------------------------------------------------------
@@ -384,6 +406,10 @@ def get_spectrum(wavelengths, v1=0, v2=0, nb_rot_levels=60,T_el=300, T_rot=300, 
     Spectre normalisé de la bande (v1 -> v2) sur la grille `wavelengths` (nm).
     """
     key = (((v1, v2),), nb_rot_levels, (0,), (0,))
+    name = _rust_shape(shape)
+    if name is not None:
+        return _rust_line_list(key[0], nb_rot_levels, (0,), 1).spectrum(
+            np.ascontiguousarray(wavelengths, dtype=float), T_rot, T_vib, sigma_exp, name)
     lines = get_line_list(*key)
     return _normalize(synthesize(wavelengths, lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el,
                                  sigma_exp=sigma_exp, shape=shape, cache_key=key))
@@ -395,6 +421,10 @@ def get_spectrum_deg_free(wavelengths, S=1, v1=0, v2=0, nb_rot_levels=60,T_el=30
     sommant sur Sigma = -S..S.
     """
     key = (((v1, v2),), nb_rot_levels, (-1, 1), tuple(int(s) for s in np.arange(-S, S + 1, 1)))
+    name = _rust_shape(shape)
+    if name is not None:
+        return _rust_line_list(key[0], nb_rot_levels, (-1, 1), len(key[3])).spectrum(
+            np.ascontiguousarray(wavelengths, dtype=float), T_rot, T_vib, sigma_exp, name)
     lines = get_line_list(*key)
     return _normalize(synthesize(wavelengths, lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el,
                                  sigma_exp=sigma_exp, shape=shape, cache_key=key))
@@ -449,7 +479,11 @@ def get_whole_spectrum(wavelengths, nb_vib_levels=5, nb_rot_levels=60,  T_el=300
     key = (v_pairs, nb_rot_levels, (0,), (0,))
     lines = get_line_list(*key)
 
-    if relative_addition is None:
+    name = _rust_shape(shape)
+    if relative_addition is None and name is not None:
+        spectrum = _rust_line_list(v_pairs, nb_rot_levels, (0,), 1).spectrum(
+            wavelengths, T_rot, T_vib, sigma_exp, name, in_range_only=True, normalized=False)
+    elif relative_addition is None:
         spectrum = synthesize(wavelengths, lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el,
                               sigma_exp=sigma_exp, shape=shape, in_range_only=True, cache_key=key)
     else:
