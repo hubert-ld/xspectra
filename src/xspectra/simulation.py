@@ -273,8 +273,8 @@ def get_line_list(v_pairs=((0, 0),), nb_rot_levels=60, sign_states=(0,), Sigmas=
     dict de tableaux numpy (lecture seule) :
         v1, v2, j1, j2, sign, wavelength (nm),
         amplitude : FC * HL / lambda^5 (partie indépendante de T de l'intensité),
-        E_vib_pop, E_rot_pop : énergies (cm-1) utilisées dans la population
-        de Boltzmann de l'état haut (constantes de l'état B, cf. code historique).
+        E_vib_pop, E_rot_pop : énergies vibrationnelle et rotationnelle (cm-1)
+        de l'état haut C, utilisées dans sa population de Boltzmann.
     """
     i = np.arange(nb_rot_levels)
     j1 = np.concatenate([i[1:], i[:-1], i[1:]])
@@ -300,9 +300,9 @@ def get_line_list(v_pairs=((0, 0),), nb_rot_levels=60, sign_states=(0,), Sigmas=
                   (j1 + 2.0) * j1 / (j1 + 1.0)))
     amplitude = franck_condon_factors[v1, v2] * hl / wavelength ** 5
 
-    # Population de l'état haut : constantes B3P (comportement historique)
-    E_vib_pop = omega_e_B3P * (v1 + 0.5) - omega_chi_B3P * (v1 + 0.5) ** 2
-    E_rot_pop = B_B3P * j1 * (j1 + 1)
+    # Population de Boltzmann de l'état haut C3Pi_u (émetteur)
+    E_vib_pop = omega_e_C3P * (v1 + 0.5) - omega_chi_C3P * (v1 + 0.5) ** 2
+    E_rot_pop = B_C3P * j1 * (j1 + 1)
 
     out = dict(v1=v1, v2=v2, j1=j1, j2=j2, sign=sign, wavelength=wavelength,
                amplitude=amplitude, E_vib_pop=E_vib_pop, E_rot_pop=E_rot_pop)

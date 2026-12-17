@@ -1,7 +1,9 @@
 """
 Implémentation de référence : boucle raie par raie du code d'origine
-(v0.1), écrite avec les fonctions scalaires de xspectra.simulation, qui
-n'ont pas changé. Sert à vérifier les versions vectorisées.
+(v0.1), écrite avec les fonctions scalaires de xspectra.simulation. Sert à
+vérifier les versions vectorisées. Seule différence avec la v0.1 : la
+population de l'état haut utilise les constantes de l'état C
+(population_distribution_C3P) au lieu de celles de l'état B.
 """
 import numpy as np
 
@@ -12,7 +14,7 @@ def _l_prob(v1, j1, v2, j2, T_el, T_rot, T_vib, Sigma=0, sign_state=0):
     E_1 = sim.energy_function_C3P(v=v1, j=j1, Sigma=Sigma, sign_state=sign_state)[3]
     E_2 = sim.energy_function_B3P(v=v2, j=j2, Sigma=Sigma, sign_state=sign_state)[3]
     l = 1 / (E_1 - E_2) * 1e7
-    n_1 = sim.population_distribution_B3P(v=v1, J=j1, T_el=T_el, T_rot=T_rot, T_vib=T_vib) / (l * 1e9)
+    n_1 = sim.population_distribution_C3P(v=v1, J=j1, T_el=T_el, T_rot=T_rot, T_vib=T_vib) / (l * 1e9)
     return l, sim.get_transition_probability(l, n_1=n_1, L1=1, L2=1, v1=v1, v2=v2, J1=int(j1), J2=int(j2))
 
 

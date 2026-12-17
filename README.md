@@ -71,7 +71,9 @@ The vectorized spectra match the v0.1 line-by-line implementation to 1e-11 (see 
 
 ### Changes in fit results compared with v0.1
 
-`get_best_fit` in v0.1 never fitted the broadening when `elargissement_range` was given (it tested `w_scale_range` instead), fitted T_rot and T_vib with the broadening forced to 0.1 nm, and left T_vib out of the reported score. These bugs are fixed: fit scores are 4 to 5 times lower, and the fitted T_rot of the example spectra goes up (for example 253 K → 332 K on `1.txt`). The R-branch method and T_vib by ratio are unchanged.
+`get_best_fit` in v0.1 never fitted the broadening when `elargissement_range` was given (it tested `w_scale_range` instead), fitted T_rot and T_vib with the broadening forced to 0.1 nm, and left T_vib out of the reported score. These bugs are fixed: fit scores are 4 to 5 times lower, and the fitted T_rot of the example spectra goes up (for example 253 K → 332 K on `1.txt`).
+
+v0.1 also computed the Boltzmann population of the emitting state C³Πu with the constants of the lower state B³Πg. It now uses the C-state constants. Since only B·J(J+1)/T_rot and ΔG_vib/T_vib enter the populations, this rescales every fitted T_rot by B_C/B_B = 1.115 and every fitted T_vib by about 1.17, with identical fit scores (`1.txt`: 332 K → 370 K). The R-branch method (which already used B_C) and T_vib by ratio are unchanged.
 
 ## Command-line tool
 
@@ -84,9 +86,9 @@ xspectra spectrum.txt -o results --method lsq               # joint fit with unc
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
 |   T_vib (K) | T_rot (K) - R branch   |   T_rot (K) - fit simulation |   Broadening (nm) |   Wavelength Deviation (nm) | Filename   |
 +=============+========================+==============================+===================+=============================+============+
-|     5167.45 | 302 ± 14               |                          332 |             0.083 |                       0.101 | 1.txt      |
-|     5872.08 | 312 ± 8                |                          379 |             0.082 |                       0.096 | 2.txt      |
-|     6326.15 | 363 ± 16               |                          488 |             0.077 |                       0.09  | 3.txt      |
+|     5167.45 | 302 ± 14               |                          370 |             0.083 |                       0.101 | 1.txt      |
+|     5872.08 | 312 ± 8                |                          423 |             0.082 |                       0.096 | 2.txt      |
+|     6326.15 | 363 ± 16               |                          544 |             0.077 |                       0.09  | 3.txt      |
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
 ```
 
@@ -143,7 +145,7 @@ pip install -e ".[atom]"
 
 La version 0.2 calcule la liste des raies une seule fois et garde en cache la matrice des profils : un ajustement complet à 5 paramètres passe de 9,8 s à 0,1 s, avec des spectres identiques à la version 0.1 à 1e-11 près.
 
-Les bugs de `get_best_fit` de la v0.1 (élargissement jamais ajusté, T_rot ajustée avec un élargissement forcé à 0,1 nm, T_vib absente du score) sont corrigés : les T_rot obtenues par ajustement sur les spectres d'exemple augmentent (253 K → 332 K sur `1.txt`).
+Les bugs de `get_best_fit` de la v0.1 (élargissement jamais ajusté, T_rot ajustée avec un élargissement forcé à 0,1 nm, T_vib absente du score) sont corrigés, et la population de l'état émetteur C utilise désormais les constantes de l'état C (et non B) : les T_rot obtenues par ajustement sur les spectres d'exemple augmentent (253 K → 370 K sur `1.txt`), la méthode de la branche R est inchangée.
 
 ## Utilisation
 
