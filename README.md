@@ -1,230 +1,154 @@
 # X-Spectra
 
-X-Spectra is a Python library designed for the spectral analysis of nitrogen plasma. It provides tools for data processing, spectral simulation, and visualization, making it easier to automate scientific calculations and analyze experimental data.
+X-Spectra is a Python library for the spectral analysis of nitrogen plasma. It simulates the second positive system of N₂ (C³Πu → B³Πg, band head at 337 nm), fits the simulation to measured spectra to obtain rotational and vibrational temperatures, and identifies atomic lamps from the NIST database.
+
+[Version française plus bas](#x-spectra-fr).
 
 ## Features
 
-- **Data Processing**: Filter, normalize, and cut spectral data.
-- **Spectral Analysis**: Extract peaks, calculate temperatures (vibrational and rotational), and analyze spectral lines.
-- **Simulation**: Generate synthetic spectra using physical models.
-- **Visualization**: Plot spectra, scores, and matches for better insights.
-
-## Requirements
-
-The following Python packages are required to use X-Spectra:
-
-- `astropy==7.0.1`
-- `astroquery==0.4.9.post1`
-- `imageio==2.37.0`
-- `matplotlib==3.10.1`
-- `numpy==2.2.5`
-- `pandas==2.2.3`
-- `scipy==1.15.2`
-
-You can install these dependencies using the `requirements.txt` file:
-
-```bash
-pip install -r requirements.txt
-```
+- **Data processing**: load `.SPE` images, filter, cut, remove background, normalize.
+- **Temperatures**: T_vib from the (0,0)/(1,1) peak ratio, T_rot from a Boltzmann plot of the R branch, or from a fit of the simulated spectrum (with uncertainties).
+- **Simulation**: vectorized synthesis of the N₂ second positive system (P, Q, R branches, any set of vibrational bands, several line shapes).
+- **Atomic lines**: query NIST and score candidate atoms against detected peaks.
+- **Visualization** and a **command-line tool**.
 
 ## Installation
 
-Clone the repository and install the required dependencies:
-
 ```bash
-git clone https://github.com/your-repo/xspectra.git
+git clone https://github.com/hubert-ld/xspectra.git
 cd xspectra
-pip install -r requirements.txt
+pip install -e ".[atom]"        # [atom] adds astropy/astroquery for NIST queries
 ```
+
+Python ≥ 3.10. Run the tests with `pip install -e ".[dev]"` then `pytest`.
 
 ## Usage
 
-Check the examples folder !
+See the notebooks in [`examples/`](examples) (`simulation`, `Temperature_analysis`, `atom_lights`) and the [documentation](docs.md).
 
-## Simulation 
+```python
+import numpy as np
+import xspectra.simulation as sim
+import xspectra.utils as utils
 
-The project includes a nitrogen spectrum simulation tool that, when adjusted to the studied spectrum, allows determining the rotational temperature, as well as the broadening and wavelength shift caused by calibration errors. This fitting process is performed using trichotomy, as the distance between the simulation spectrum and the studied spectrum is a convex function of the parameters, as shown in the following figure:
+data = utils.delete_background(np.loadtxt("examples/data/temperature_analysis/1.txt"))
+w, s = data[:, 0], data[:, 1]
+
+res = utils.fit_spectrum(w, s, T_vib=1500, T_rot_range=(100, 1200), T_vib_range=(500, 8000),
+                         elargissement_range=(0.05, 0.12), w_decalage_range=(-2, 2),
+                         modelisation_spectrum_function=sim.get_whole_spectrum)
+print(f"T_rot = {res['T_rot']:.0f} ± {res['uncertainties']['T_rot']:.0f} K")
+```
+
+## Simulation and fit
+
+The simulated spectrum is fitted to the measured one by adjusting the rotational and vibrational temperatures, the line broadening and the wavelength calibration (shift and stretch). The distance between simulation and measurement is unimodal in each parameter:
 
 <div align="center">
     <img src="./pictures/scores_fit_params.png" alt="scores_function" width="70%">
 </div>
 
-This results in robust fits, as demonstrated in the examples:
-
 <div align="center">
     <img src="./pictures/fit_simulation.png" alt="fit" width="70%">
 </div>
 
-## Bin - Commmand line tool
+Two fitting routines are available:
 
-The `bin` module provides a command-line interface for processing spectrum files to calculate vibrational and rotational temperatures. It supports background removal, peak detection, and fitting with a simulation spectrum. Results can be saved to a specified folder, and plots can be displayed or saved.
+- `get_best_fit`: coordinate descent, one bounded 1-D Brent search per parameter and per pass;
+- `fit_spectrum`: a few coordinate-descent passes, then a joint least-squares refinement (`scipy.optimize.least_squares`) that accounts for correlations between parameters and returns 1σ uncertainties.
 
-### Usage
+### Performance (v0.2)
 
+The line list is computed once (vectorized, cached), and the line-profile matrix is cached, so changing only the temperatures costs a single matrix-vector product.
+
+| Operation (1024-point spectrum) | v0.1 | v0.2 |
+| --- | ---: | ---: |
+| `get_whole_spectrum` | 9.6 ms | 0.76 ms (0.03 ms if only temperatures change) |
+| `get_spectrum` (R band, 297 points) | 0.9 ms | 0.01 ms |
+| 5-parameter fit with `get_whole_spectrum` | 9.8 s | 0.1 s |
+
+The vectorized spectra match the v0.1 line-by-line implementation to 1e-11 (see `tests/`).
+
+### Changes in fit results compared with v0.1
+
+`get_best_fit` in v0.1 never fitted the broadening when `elargissement_range` was given (it tested `w_scale_range` instead), fitted T_rot and T_vib with the broadening forced to 0.1 nm, and left T_vib out of the reported score. These bugs are fixed: fit scores are 4 to 5 times lower, and the fitted T_rot of the example spectra goes up (for example 253 K → 332 K on `1.txt`). The R-branch method and T_vib by ratio are unchanged.
+
+## Command-line tool
 
 ```bash
->>> python -m xspectra.bin ./examples/data/temperature_analysis
-Processing files: 100%|█████████████████████████████████████████| 3/3 [00:09<00:00,  3.28s/it]
+xspectra ./examples/data/temperature_analysis              # or: python -m xspectra.bin ...
+xspectra spectrum.txt -o results --method lsq               # joint fit with uncertainty on T_rot
+```
+
+```
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
 |   T_vib (K) | T_rot (K) - R branch   |   T_rot (K) - fit simulation |   Broadening (nm) |   Wavelength Deviation (nm) | Filename   |
 +=============+========================+==============================+===================+=============================+============+
-|     808.233 | 302 ± 14               |                          255 |             0.086 |                       0.104 | 1.txt      |
-+-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-|     823.692 | 312 ± 8                |                          269 |             0.086 |                       0.102 | 2.txt      |
-+-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-|     832.07  | 363 ± 16               |                          305 |             0.085 |                       0.099 | 3.txt      |
+|     5167.45 | 302 ± 14               |                          332 |             0.083 |                       0.101 | 1.txt      |
+|     5872.08 | 312 ± 8                |                          379 |             0.082 |                       0.096 | 2.txt      |
+|     6326.15 | 363 ± 16               |                          488 |             0.077 |                       0.09  | 3.txt      |
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
 ```
 
-Check the [documentation](docs.md) for more info !
+All options: `xspectra --help` or the [documentation](docs.md#bin).
 
+## Structure
 
-## Structure 
-
-- `src/spectra` contains the library with the following subpackages :
-  - `atom` specialized in atom spectra analysis
-  - `utils` containing some global tools to analyse spectra
-  - `simulation` to generate theorical spectra of diatomic molecules
-  - `visualization` to display some visual data 
-- `examples` contains usage examples of the library, including scripts for spectral analysis and simulation.
-  - `data` useful for the examples
-  - `pdf` contains pdf versions of the jupyters
-- `pictures` contains images used in the documentation, such as simulation graphs and score plots.
-- `requirements.txt` lists the dependencies required to run the project.
-- `README.md` provides an overview of the project, its features, and instructions for installation and usage.
-- `docs.md` contains detailed documentation for users and developers.
-- `LICENSE` specifies the terms of the project's license.
-- `CONTRIBUTING.md` explains how to contribute to the project, including guidelines for pull requests and bug reports.
-
-
-## Documentation
-
-Detailed documentation is available in the `docs.md` file. It includes descriptions and examples for all the functions provided by the library.
-
-## Contributing
-
-Contributions are welcome! If you have suggestions or improvements, feel free to open an issue or submit a pull request.
-Check the [CONTRIBUTING](CONTRIBUTING.md) section. 
+- `src/xspectra/`: the library
+  - `simulation`: molecular constants, energy levels, populations, Hönl-London and Franck-Condon factors, spectrum synthesis
+  - `utils`: data processing, temperatures, fits
+  - `atom`: NIST queries and line identification
+  - `visualization`: plots
+  - `bin`: command-line tool
+- `tests/`: pytest suite (comparison with the v0.1 reference implementation, fits on synthetic spectra, CLI)
+- `examples/`: notebooks, data (`data/`), figures (`res/`), PDF exports (`pdf/`)
+- `pictures/`: images used in this README
+- `docs.md`: function reference
 
 ## License
 
-This project is licensed under the GNU Lesser General Public License v3 (LGPL-3.0). See the `LICENSE` file for details.
+GNU Lesser General Public License v3 (LGPL-3.0), see [`LICENSE`](LICENSE).
 
 ## Acknowledgments
 
-This library was developed as part of the MODAL project in 2025 for the spectral study of nitrogen plasma.
+Developed during the MODAL project (École polytechnique, 2025) for the spectral study of nitrogen plasma.
 
 ---
 
-# X-Spectra
+<a id="x-spectra-fr"></a>
+# X-Spectra (FR)
 
-X-Spectra est une bibliothèque Python conçue pour l'analyse spectrale du plasma d'azote. Elle fournit des outils pour le traitement des données, la simulation spectrale et la visualisation, facilitant ainsi l'automatisation des calculs scientifiques et l'analyse des données expérimentales.
+X-Spectra est une bibliothèque Python d'analyse spectrale de plasma d'azote. Elle simule le second système positif de N₂ (C³Πu → B³Πg, tête de bande à 337 nm), ajuste la simulation sur des spectres mesurés pour obtenir les températures rotationnelle et vibrationnelle, et identifie des lampes atomiques à partir de la base NIST.
 
 ## Fonctionnalités
 
-- **Traitement des données** : Filtrer, normaliser et découper les données spectrales.
-- **Analyse spectrale** : Extraire les pics, calculer les températures (vibrationnelle et rotationnelle) et analyser les raies spectrales.
-- **Simulation** : Générer des spectres synthétiques à l'aide de modèles physiques.
-- **Visualisation** : Tracer des spectres, des scores et des correspondances pour une meilleure compréhension.
-
-## Prérequis
-
-Les packages Python suivants sont nécessaires pour utiliser X-Spectra :
-
-- `astropy==7.0.1`
-- `astroquery==0.4.9.post1`
-- `imageio==2.37.0`
-- `matplotlib==3.10.1`
-- `numpy==2.2.5`
-- `pandas==2.2.3`
-- `scipy==1.15.2`
-
-Vous pouvez installer ces dépendances en utilisant le fichier `requirements.txt` :
-
-```bash
-pip install -r requirements.txt
-```
+- **Traitement des données** : chargement d'images `.SPE`, filtrage, découpe, retrait du fond, normalisation.
+- **Températures** : T_vib par rapport des pics (0,0)/(1,1), T_rot par régression de Boltzmann sur la branche R ou par ajustement du spectre simulé (avec incertitudes).
+- **Simulation** : synthèse vectorisée du second système positif (branches P, Q, R, bandes vibrationnelles au choix, plusieurs profils de raie).
+- **Raies atomiques** : requête NIST et score des atomes candidats.
+- **Visualisation** et **outil en ligne de commande**.
 
 ## Installation
 
-Clonez le dépôt et installez les dépendances requises :
-
 ```bash
-git clone https://github.com/your-repo/xspectra.git
+git clone https://github.com/hubert-ld/xspectra.git
 cd xspectra
-pip install -r requirements.txt
+pip install -e ".[atom]"
 ```
+
+## Ajustement et performances
+
+- `get_best_fit` : descente par coordonnées (recherche de Brent bornée par paramètre) ;
+- `fit_spectrum` : descente par coordonnées puis moindres carrés joints, avec incertitudes à 1σ.
+
+La version 0.2 calcule la liste des raies une seule fois et garde en cache la matrice des profils : un ajustement complet à 5 paramètres passe de 9,8 s à 0,1 s, avec des spectres identiques à la version 0.1 à 1e-11 près.
+
+Les bugs de `get_best_fit` de la v0.1 (élargissement jamais ajusté, T_rot ajustée avec un élargissement forcé à 0,1 nm, T_vib absente du score) sont corrigés : les T_rot obtenues par ajustement sur les spectres d'exemple augmentent (253 K → 332 K sur `1.txt`).
 
 ## Utilisation
 
-Consultez le dossier d'exemples !
-
-## Simulation 
-
-Le projet inclut un outil de simulation de spectre d'azote qui, une fois ajusté au spectre étudié, permet de déterminer la température rotationnelle, ainsi que l'élargissement et le décalage en longueur d'onde causés par des erreurs de calibration. Ce processus d'ajustement est réalisé à l'aide de la trichotomie, car la distance entre le spectre simulé et le spectre étudié est une fonction convexe des paramètres, comme illustré dans la figure suivante :
-
-<div align="center">
-    <img src="./pictures/scores_fit_params.png" alt="scores_function" width="70%">
-</div>
-
-Cela aboutit à des ajustements robustes, comme démontré dans les exemples :
-
-<div align="center">
-    <img src="./pictures/fit_simulation.png" alt="fit" width="70%">
-</div>
-
-## Bin - Outil en ligne de commande
-
-Le module `bin` fournit une interface en ligne de commande pour traiter les fichiers de spectre afin de calculer les températures vibrationnelle et rotationnelle. Il prend en charge la suppression de l'arrière-plan, la détection des pics et l'ajustement avec un spectre simulé. Les résultats peuvent être enregistrés dans un dossier spécifié, et les graphiques peuvent être affichés ou sauvegardés.
-
-### Utilisation
-
-```bash
->>> python -m xspectra.bin ./examples/data/temperature_analysis
-Traitement des fichiers : 100%|█████████████████████████████████████████| 3/3 [00:09<00:00,  3.28s/it]
-+-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-|   T_vib (K) | T_rot (K) - branche R  |   T_rot (K) - simulation fit |   Élargissement (nm) |   Déviation en longueur d'onde (nm) | Fichier   |
-+=============+========================+==============================+===================+=============================+============+
-|     808.233 | 302 ± 14               |                          255 |             0.086 |                       0.104 | 1.txt      |
-+-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-|     823.692 | 312 ± 8                |                          269 |             0.086 |                       0.102 | 2.txt      |
-+-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-|     832.07  | 363 ± 16               |                          305 |             0.085 |                       0.099 | 3.txt      |
-+-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-```
-
-Consultez la [documentation](docs.md) pour plus d'informations !
-
-## Structure 
-
-- `src/spectra` contient la bibliothèque avec les sous-packages suivants :
-  - `atom` spécialisé dans l'analyse des spectres atomiques
-  - `utils` contenant des outils globaux pour analyser les spectres
-  - `simulation` pour générer des spectres théoriques de molécules diatomiques
-  - `visualization` pour afficher des données visuelles
-- `examples` contient des exemples d'utilisation de la bibliothèque, y compris des scripts pour l'analyse spectrale et la simulation.
-  - `data` utile pour les exemples
-  - `pdf` contient les versions PDF des notebooks Jupyter
-- `pictures` contient des images utilisées dans la documentation, telles que des graphiques de simulation et des tracés de scores.
-- `requirements.txt` liste les dépendances nécessaires pour exécuter le projet.
-- `README.md` fournit une vue d'ensemble du projet, de ses fonctionnalités et des instructions pour l'installation et l'utilisation.
-- `docs.md` contient une documentation détaillée pour les utilisateurs et les développeurs.
-- `LICENSE` spécifie les termes de la licence du projet.
-- `CONTRIBUTING.md` explique comment contribuer au projet, y compris les directives pour les pull requests et les rapports de bugs.
-
-## Documentation
-
-Une documentation détaillée est disponible dans le fichier `docs.md`. Elle inclut des descriptions et des exemples pour toutes les fonctions fournies par la bibliothèque.
-
-## Contribuer
-
-Les contributions sont les bienvenues ! Si vous avez des suggestions ou des améliorations, n'hésitez pas à ouvrir une issue ou à soumettre une pull request.
-Consultez la section [CONTRIBUTING](CONTRIBUTING.md).
+Voir les notebooks de [`examples/`](examples), la [documentation](docs.md) et `xspectra --help`.
 
 ## Licence
 
-Ce projet est sous licence GNU Lesser General Public License v3 (LGPL-3.0). Consultez le fichier `LICENSE` pour plus de détails.
-
-## Remerciements
-
-Cette bibliothèque a été développée dans le cadre du projet MODAL en 2025 pour l'étude spectrale du plasma d'azote.
+LGPL-3.0, voir [`LICENSE`](LICENSE).

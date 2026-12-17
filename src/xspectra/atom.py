@@ -1,12 +1,7 @@
-from astroquery.nist import Nist
-import astropy.units as u
-import imageio.v2 as imageio
 import numpy as np
 import pandas as pd
-import os
 
-from xspectra.utils import *
-from xspectra.atom import *
+from xspectra.utils import closest_peak_distance
 
 
 def get_best_rays(atom="Hg I", l_min=200, l_max=850, top=10):
@@ -29,6 +24,10 @@ def get_best_rays(atom="Hg I", l_min=200, l_max=850, top=10):
         - The "Rel." column is used to sort the transitions by relative intensity in descending order.
     """
     
+    # Import paresseux : astroquery est lent à importer et n'est utile qu'ici
+    from astroquery.nist import Nist
+    import astropy.units as u
+
     # On récupère la table
     data_table = Nist.query(l_min*u.nm, l_max*u.nm, linename=atom, wavelength_type='vac+air').to_pandas()
     # Remove rows where "Rel." cannot be converted to float

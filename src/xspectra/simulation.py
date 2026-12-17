@@ -1,12 +1,24 @@
+"""
+Simulation du second système positif de N2 (C3Pi_u -> B3Pi_g).
+
+Les fonctions scalaires (niveaux d'énergie, populations, Hönl-London,
+coefficients d'Einstein) sont conservées telles quelles pour l'usage
+pédagogique et les notebooks. La synthèse de spectres (`get_spectrum`,
+`get_spectrum_deg_free`, `get_whole_spectrum`) est vectorisée : la liste
+des raies (positions et facteurs indépendants de la température) est
+calculée une seule fois et mise en cache, puis chaque spectre se réduit à
+un produit matrice-vecteur.
+"""
+from collections import OrderedDict
+from functools import lru_cache
+
 import numpy as np
 import scipy as sp
 from scipy import constants as const
 
 
-# Load some data
-
 # Constantes cf Ochkin
-T_C3P = 89136.9 # cm-1 
+T_C3P = 89136.9 # cm-1
 T_B3P = 59619.3 # cm-1
 
 omega_e_C3P = 2047.17 # cm^-1
@@ -26,33 +38,32 @@ A_C3P = 42.2 # cm-1
 A_B3P = 39.2 # cm-1
 
 
-
-franck_condon_factors = [
-
+# Facteurs de Franck-Condon q(v', v'') : lignes v' (état C), colonnes v'' (état B)
+franck_condon_factors = np.array([
     [4.55e-1, 3.31e-1, 1.45e-1, 4.94e-2, 1.45e-2, 3.87e-3, 9.68e-4, 2.31e-4, 5.36e-5, 1.21e-5, 2.61e-6, 5.23e-7, 9.1e-8],
-
     [3.88e-1, 2.29e-2, 2.12e-1, 2.02e-1, 1.09e-1, 4.43e-2, 1.52e-2, 4.68e-3, 1.33e-3, 3.57e-4, 9.15e-5, 2.25e-5, 5.22e-6],
-
     [1.34e-1, 3.35e-1, 2.3e-2, 6.91e-2, 1.69e-1, 1.41e-1, 7.72e-2, 3.32e-2, 1.23e-2, 4.12e-3, 1.27e-3, 3.69e-4, 1.03e-4],
-
     [2.16e-2, 2.52e-1, 2.04e-1, 8.81e-2, 6.56e-3, 1.02e-4, 1.37e-1, 9.93e-2, 5.26e-2, 2.31e-2, 8.95e-3, 3.16e-3, 1.03e-3],
-
     [1.15e-3, 5.66e-2, 3.26e-1, 1.13e-1, 1.16e-1, 2.45e-3, 4.7e-2, 1.09e-1, 1.04e-1, 6.67e-2, 3.4e-2, 1.5e-2, 5.97e-3],
+])
 
-]
-
-
-franck_condon_factors = np.array(franck_condon_factors)
-
+# hc/k en K.cm : E[cm-1] / T[K] * HC_K = E / (k T)
+HC_K = const.h * const.c * 1e2 / const.k
 
 
 def cm2J(x):
     return x*sp.constants.h*sp.constants.c*10**2
 
+
+# ---------------------------------------------------------------------------
+# Fonctions scalaires (API historique)
+# ---------------------------------------------------------------------------
+
 def get_energy_function_given_state(omega_e=omega_e_B3P, omega_chi=omega_chi_B3P, A=A_B3P, couplage_spin_orbite=couplage_spin_orbite_B3P, T=T_B3P, B=B_B3P):
     def energy_function(v=0, j=0, L=0, Sigma=0, sign_state=0, in_cm=True):
         """
         Calculate the energy components and total energy of a molecular state.
+        Works with scalars or numpy arrays.
         Parameters:
             v (int, optional): Vibrational quantum number. Default is 0.
             j (int, optional): Rotational quantum number. Default is 0.
@@ -61,19 +72,14 @@ def get_energy_function_given_state(omega_e=omega_e_B3P, omega_chi=omega_chi_B3P
             sign_state (int, optional): Sign of the state +1 for e and -1 for f. Default is 0 to avoid the effect
             in_cm (bool, optional): If True, return energy in cm⁻¹. If False, return energy in joules. Default is True.
         Returns:
-            tuple: A tuple containing:
-                - T (float): Electronic energy (not explicitly calculated in the function).
-                - T_vib (float): Vibrational energy.
-                - T_rot (float): Rotational energy.
-                - Total energy (float): Sum of electronic, vibrational, and rotational energies.
+            tuple: (T, T_vib, T_rot, T + T_vib + T_rot)
         """
-        # T_vib -OK
         T_vib = omega_e*(v+0.5) - omega_chi*(v+0.5)**2
-        
-        # T_rot - Plus comliqué pour la dégénérescence
+
+        # T_rot - Plus compliqué pour la dégénérescence
         Omega = L + Sigma
         q = A / (2*(j+1))
-        T_rot = B*(j*(j+1)) + couplage_spin_orbite * abs(Omega) * L + sign_state * q * (j+0.5)
+        T_rot = B*(j*(j+1)) + couplage_spin_orbite * np.abs(Omega) * L + sign_state * q * (j+0.5)
         if in_cm:
             return (T, T_vib, T_rot, T + T_vib + T_rot)
         return (cm2J(T), cm2J(T_vib), cm2J(T_rot), cm2J(T + T_vib + T_rot))
@@ -100,40 +106,28 @@ def get_botzmann_population_distribution(T_e=T_B3P, omega_e=omega_e_B3P, omega_c
     -------
     function
         A function that computes the Boltzmann population distribution for a given vibrational (v) and rotational (J) level
-    ```
     """
     def boltzmann_population_distribution_given_state(sigma=2, S=1, L=1, v=0, J=0, T_el=1_000, T_rot=1_000, T_vib=1_000):
         """
         Computes the probabilty of population of an energy level given the temperature of the electronic, rotational and vibrational states
-        T_e : float
-            temperature of the electronic state in K
-        v : int
-            vibrational level
         sigma : int
             2 for homonuclear molecules, 1 for heteronuclear molecules
         S : float
             Spin multiplicity
         L : int
             Lambda quantum number
-        J : int
-            rotational level    
-        T_el : float        
-            temperature of the electronic state in K
-        T_rot : float
-            temperature of the rotational state in K
-        T_vib : float
-            temperature of the vibrational state
-            
-        This function is for B3P state only
+        v, J : int
+            vibrational and rotational levels
+        T_el, T_rot, T_vib : float
+            electronic, rotational and vibrational temperatures in K
         """
         #! TODO Ajouter L(J, P, P') dans la formule
-
         E_e, E_vib, E_rot, _ = energy_f(v=v, j=J, in_cm=False) # on veut en joules
         # g_e = (2-delta(0,Lambda))(2S+1)-> dégénérescence du niveau électronique
         g_e = 2 * (2*S+1) if L !=0 else 2*S+1
-        
+
         return g_e*(2*J+1)*np.exp(-E_e/(const.k*T_el)) * np.exp(-E_vib/(const.k*T_vib)) * np.exp(-E_rot/(const.k*T_rot)) / sigma
-    
+
     energy_f = get_energy_function_given_state(omega_e=omega_e, omega_chi=omega_chi, T=T_e, B=B)
     return boltzmann_population_distribution_given_state
 
@@ -146,14 +140,10 @@ def get_hl_factor(L1, L2, J1, J2):
 
     Parameters
     ----------
-    L1 : int
-        Lambda quantum number of the upper state
-    L2 : int
-        Lambda quantum number of the lower state
-    J1 : int        
-        Rotational level of the upper state
-    J2 : int    
-        Rotational level of the lower state
+    L1, L2 : int
+        Lambda quantum numbers of the upper and lower states
+    J1, J2 : int
+        Rotational levels of the upper and lower states
 
     Returns
     -------
@@ -165,14 +155,13 @@ def get_hl_factor(L1, L2, J1, J2):
     ValueError
         If the input quantum numbers are invalid.
     """
-    # Input validation:
-    if not all(isinstance(x, int) for x in [L1, L2, J1, J2]):
+    if not all(isinstance(x, (int, np.integer)) for x in [L1, L2, J1, J2]):
         raise ValueError("All quantum numbers must be integers.")
 
     if L2 == L1:
         if J2 == J1:  # Q branch
             if J1 == 0:
-                raise ValueError("J1 cannot be 0 for this transition.")  # Handle division by zero explicitly
+                raise ValueError("J1 cannot be 0 for this transition.")
             return (L1**2 * (2*J1+1)) / (J1 * (J1+1))
         elif J2 == J1 - 1:  # R branch
             return (J1+L1)*(J1-L1)/J1
@@ -196,45 +185,32 @@ def get_hl_factor(L1, L2, J1, J2):
             return (J1-L1+1)*(J1-L1+2)/(4*(J1+1))
         raise ValueError("Invalid quantum numbers for transition with L2 == L1 - 1.")
 
-    print(L1, L2, J1, J2)
-    raise ValueError("Invalid quantum numbers for transition.")
+    raise ValueError(f"Invalid quantum numbers for transition: {(L1, L2, J1, J2)}.")
 
 def get_A(l, L1, L2, v1, v2, J1, J2):
     """
-    
     Get the Einstein A coefficient for the transition between two states
     Parameters
     ----------
     l : float
         Wavelength of the transition in nm
-    L1 : int
-        Lambda quantum number of the upper state
-    L2 : int
-        Lambda quantum number of the lower state
-    v1 : int
-        Vibrational level of the upper state
-    v2 : int
-        Vibrational level of the lower state
-    J1 : int        
-        Rotational level of the upper state
-    J2 : int    
-        Rotational level of the lower state
+    L1, L2 : int
+        Lambda quantum numbers of the upper and lower states
+    v1, v2 : int
+        Vibrational levels of the upper and lower states
+    J1, J2 : int
+        Rotational levels of the upper and lower states
     """
-    # get frenquency of the transition
-    f = const.c / l # in Hz
-    # TODO ajouter le facteur 2S+1 
-    #  le facteur 2-delta(0,Lambda)
+    # NB : l est en nm, f n'est donc pas en Hz (facteur constant, sans effet après normalisation)
+    f = const.c / l
+    # TODO ajouter le facteur 2S+1
     delta_factor = 2 if L1 == 0 else 1
-    g_el = delta_factor * (2*1+1) # poids statistique du niveau A_2 (Z, m) #* je sais pas du tout ce que c'est
+    g_el = delta_factor * (2*1+1) # poids statistique du niveau
     R = 1 # moment de transition electronique #* il faudrait trouver une formule pour ça
     fc_factor = franck_condon_factors[v1,v2] #* facteur de Franck Condon
-
     hl_factor = get_hl_factor(L1, L2, J1, J2) #* facteur de hönl-london
 
-    return (64 * (np.pi ** 4 ) * (f ** 3) ) / (3*const.h*const.c**3*g_el*(2*J1+1)) * R**2 * fc_factor * hl_factor 
-    # return R**2 * fc_factor / l**3 
-
-
+    return (64 * (np.pi ** 4 ) * (f ** 3) ) / (3*const.h*const.c**3*g_el*(2*J1+1)) * R**2 * fc_factor * hl_factor
 
 
 def get_transition_probability(l, n_1=1, L1=1, L2=1, v1=0, v2=0, J1=0, J2=0):
@@ -244,28 +220,28 @@ def get_transition_probability(l, n_1=1, L1=1, L2=1, v1=0, v2=0, J1=0, J2=0):
     ----------
     l : float
         Wavelength of the transition in nm
-    n_1 : int in mol
+    n_1 : float
         Quantity of matter in the upper level
-    A : float
-        Transition constant (Einstein coefficient) in s^-1
     """
     A = get_A(l, L1, L2, v1, v2, J1, J2)
     return n_1 * (A/(4*np.pi)) * const.h * const.c / l
+
+
+# ---------------------------------------------------------------------------
+# Profils de raie (acceptent des tableaux et le broadcasting numpy)
+# ---------------------------------------------------------------------------
 
 def gaussian(X, mu, sigma=0.1):
     return np.exp(-((X - mu) ** 2) / (2 * sigma ** 2)) / (np.sqrt(2 * np.pi) * sigma)
 
 def trapzezoidal(X, mu, width_top=0.22, width_bottom=0.39, intensity=2):
-    """
-    """
+    """Profil trapézoïdal centré sur mu."""
     assert width_top < width_bottom, "width_top must be smaller than width_bottom"
-    # On fait un trapèze centré sur mu
     pente = 2*(intensity) / (width_bottom - width_top)
     return np.clip(pente*width_bottom/2- pente * np.abs(X - mu), 0, intensity)
 
 def creneau(X, mu, width=0.22, intensity=2):
-    """
-    """
+    """Profil créneau centré sur mu."""
     return intensity * (np.abs(X - mu) < width/2)
 
 def lorentzian(X, mu, gamma=0.1):
@@ -275,193 +251,225 @@ def voigt(X, mu, sigma=0.1, gamma=0.1):
     """
     Voigt profile
     """
-    # TODO : implementer la fonction de voigt
+    # TODO : implementer la fonction de voigt (actuellement produit gaussienne x lorentzienne)
     return gaussian(X, mu, sigma) * lorentzian(X, mu, gamma)
 
 
-    
+# ---------------------------------------------------------------------------
+# Liste de raies vectorisée
+# ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=64)
+def get_line_list(v_pairs=((0, 0),), nb_rot_levels=60, sign_states=(0,), Sigmas=(0,)):
+    """
+    Liste de toutes les raies (v', J') -> (v'', J'') du système C -> B.
+
+    Les branches sont générées comme dans la boucle historique : pour
+    J' = i dans [0, nb_rot_levels) on prend (i, i-1) si i >= 1,
+    (i, i+1) si i+1 < nb_rot_levels et (i, i) si i > 0.
+
+    Returns
+    -------
+    dict de tableaux numpy (lecture seule) :
+        v1, v2, j1, j2, sign, wavelength (nm),
+        amplitude : FC * HL / lambda^5 (partie indépendante de T de l'intensité),
+        E_vib_pop, E_rot_pop : énergies (cm-1) utilisées dans la population
+        de Boltzmann de l'état haut (constantes de l'état B, cf. code historique).
+    """
+    i = np.arange(nb_rot_levels)
+    j1 = np.concatenate([i[1:], i[:-1], i[1:]])
+    j2 = np.concatenate([i[1:] - 1, i[:-1] + 1, i[1:]])
+
+    vv = np.asarray(v_pairs, dtype=int).reshape(-1, 2)
+    grid = np.array([(a, b, s, sg) for (a, b) in vv for s in sign_states for sg in Sigmas], dtype=float).reshape(-1, 4)
+    n_rot = len(j1)
+    v1 = np.repeat(grid[:, 0].astype(int), n_rot)
+    v2 = np.repeat(grid[:, 1].astype(int), n_rot)
+    sign = np.repeat(grid[:, 2], n_rot)
+    Sigma = np.repeat(grid[:, 3], n_rot)
+    j1 = np.tile(j1, len(grid))
+    j2 = np.tile(j2, len(grid))
+
+    E1 = energy_function_C3P(v=v1, j=j1, Sigma=Sigma, sign_state=sign)[3]
+    E2 = energy_function_B3P(v=v2, j=j2, Sigma=Sigma, sign_state=sign)[3]
+    wavelength = 1e7 / (E1 - E2)
+
+    # Hönl-London pour Lambda' = Lambda'' = 1
+    hl = np.where(j2 == j1, (2 * j1 + 1) / np.maximum(j1 * (j1 + 1), 1),
+         np.where(j2 == j1 - 1, (j1 + 1.0) * (j1 - 1.0) / np.maximum(j1, 1),
+                  (j1 + 2.0) * j1 / (j1 + 1.0)))
+    amplitude = franck_condon_factors[v1, v2] * hl / wavelength ** 5
+
+    # Population de l'état haut : constantes B3P (comportement historique)
+    E_vib_pop = omega_e_B3P * (v1 + 0.5) - omega_chi_B3P * (v1 + 0.5) ** 2
+    E_rot_pop = B_B3P * j1 * (j1 + 1)
+
+    out = dict(v1=v1, v2=v2, j1=j1, j2=j2, sign=sign, wavelength=wavelength,
+               amplitude=amplitude, E_vib_pop=E_vib_pop, E_rot_pop=E_rot_pop)
+    for a in out.values():
+        a.setflags(write=False)
+    return out
+
+
+def line_intensities(lines, T_rot=300, T_vib=300, T_el=300):
+    """
+    Intensités relatives des raies (max = 1) pour des températures données.
+
+    I ∝ FC · HL / λ⁵ · exp(-E_vib/kT_vib - E_rot/kT_rot) : les autres
+    facteurs du modèle (dégénérescence 2J+1, terme électronique, constantes)
+    se simplifient. Le calcul est fait en log pour éviter les underflows.
+    T_el n'a aucun effet sur les intensités relatives (conservé pour l'API).
+    """
+    expo = -HC_K * (lines["E_vib_pop"] / T_vib + lines["E_rot_pop"] / T_rot)
+    expo = expo - expo.max()
+    return lines["amplitude"] * np.exp(expo)
+
+
+# Cache des matrices de profils : la grille et l'élargissement ne changent pas
+# quand on ajuste les températures.
+_PROFILE_CACHE = OrderedDict()
+_PROFILE_CACHE_SIZE = 16
+
+
+def _profile_matrix(wavelengths, centers, sigma_exp, shape, key):
+    ck = (key, shape, float(sigma_exp), wavelengths.shape, hash(wavelengths.tobytes()))
+    G = _PROFILE_CACHE.get(ck)
+    if G is not None:
+        _PROFILE_CACHE.move_to_end(ck)
+        return G
+    G = shape(wavelengths[None, :], centers[:, None], sigma_exp) * wavelengths[None, :]
+    _PROFILE_CACHE[ck] = G
+    if len(_PROFILE_CACHE) > _PROFILE_CACHE_SIZE:
+        _PROFILE_CACHE.popitem(last=False)
+    return G
+
+
+def synthesize(wavelengths, lines, T_rot=300, T_vib=300, T_el=300, sigma_exp=0.1, shape=gaussian,
+               in_range_only=False, cache_key=None):
+    """
+    Spectre (non normalisé, à une constante près) : somme des profils de raie
+    pondérés par les intensités, multipliée par la longueur d'onde.
+
+    in_range_only : ne garder que les raies dont le centre est dans
+    [wavelengths[0], wavelengths[-1]] (comportement de get_whole_spectrum).
+    """
+    wavelengths = np.asarray(wavelengths, dtype=float)
+    centers = lines["wavelength"]
+    p = line_intensities(lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el)
+    if in_range_only:
+        m = (centers >= wavelengths[0]) & (centers <= wavelengths[-1])
+        centers, p = centers[m], p[m]
+    if len(centers) == 0:
+        return np.zeros(len(wavelengths))
+    if cache_key is None:
+        G = shape(wavelengths[None, :], centers[:, None], sigma_exp) * wavelengths[None, :]
+    else:
+        G = _profile_matrix(wavelengths, centers, sigma_exp, shape, (cache_key, in_range_only))
+    return p @ G
+
+
+def _normalize(spectrum):
+    M = np.max(spectrum) if len(spectrum) else 0
+    if M == 0:
+        return spectrum
+    return spectrum / M
+
+
+# ---------------------------------------------------------------------------
+# Synthèse de spectres (API historique)
+# ---------------------------------------------------------------------------
+
 def get_spectrum(wavelengths, v1=0, v2=0, nb_rot_levels=60,T_el=300, T_rot=300, T_vib=300, sigma_exp=0.1, shape=gaussian):
-    # wavelengths = np.linspace(llims[0], llims[1], nb_points)
-    spectrum = np.zeros(len(wavelengths), dtype=float)
-
-    def get_l_prob(v1, j1, v2, j2):
-        _,_,_,E_1 = energy_function_C3P(v=v1, j=j1)
-        _,_,_,E_2 = energy_function_B3P(v=v2, j=j2)
-        Delta_E = E_1 - E_2 # cm-1
-        l = 1/Delta_E * (1e7) # (nm)  longueur d'onde
-        n_1 = population_distribution_B3P(v=v1, J=j1, T_el=T_el, T_rot=T_rot, T_vib=T_vib)/ (l*10**9)
-
-        return l, get_transition_probability(l, n_1=n_1, L1=1, L2=1, v1=v1, v2=v2, J1=j1, J2=j2)
-
-
-    for i in range(0, nb_rot_levels):
-        if i-1 >= 0:
-            j1, j2 = i, i-1 #! Raie P
-            l, p = get_l_prob(v1, j1, v2, j2)
-            spectrum += shape(wavelengths, l, sigma_exp) * p * wavelengths
-
-            
-        if i+1 < nb_rot_levels:
-            j1, j2 = i, i+1 #! Raie R   
-            l, p = get_l_prob(v1, j1, v2, j2)
-            spectrum += shape(wavelengths, l, sigma_exp) * p * wavelengths
-
-        if i > 0:   
-            j1, j2 = i, i
-            l, p = get_l_prob(v1, j1, v2, j2)#! Raie Q
-            spectrum += shape(wavelengths, l, sigma_exp) * p * wavelengths
-    return spectrum/np.max(spectrum)
+    """
+    Spectre normalisé de la bande (v1 -> v2) sur la grille `wavelengths` (nm).
+    """
+    key = (((v1, v2),), nb_rot_levels, (0,), (0,))
+    lines = get_line_list(*key)
+    return _normalize(synthesize(wavelengths, lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el,
+                                 sigma_exp=sigma_exp, shape=shape, cache_key=key))
 
 
 def get_spectrum_deg_free(wavelengths, S=1, v1=0, v2=0, nb_rot_levels=60,T_el=300, T_rot=300, T_vib=300, sigma_exp=0.1, shape=gaussian):
-    # wavelengths = np.linspace(llims[0], llims[1], nb_points)
-    spectrum = np.zeros(len(wavelengths), dtype=float)
-
-    def get_l_prob(v1, j1, v2, j2, Sigma=0, sign_state=0):
-        _,_,_,E_1 = energy_function_C3P(v=v1, j=j1, Sigma=Sigma, sign_state=sign_state)
-        _,_,_,E_2 = energy_function_B3P(v=v2, j=j2, Sigma=Sigma, sign_state=sign_state)
-        Delta_E = E_1 - E_2 # cm-1
-        l = 1/Delta_E * (1e7) # (nm)  longueur d'onde
-        n_1 = population_distribution_B3P(v=v1, J=j1, T_el=T_el, T_rot=T_rot, T_vib=T_vib)/ (l*10**9)
-
-        return l, get_transition_probability(l, n_1=n_1, L1=1, L2=1, v1=v1, v2=v2, J1=j1, J2=j2)
-
-    for Sigma in np.arange(-S, S+1, 1):
-        # print(Sigma)
-        for sign_state in [-1,1]:
-            for i in range(0, nb_rot_levels):
-                if i-1 >= 0:
-                    j1, j2 = i, i-1 #! Raie P
-                    l, p = get_l_prob(v1, j1, v2, j2, Sigma=Sigma, sign_state=sign_state)
-                    spectrum += shape(wavelengths, l, sigma_exp) * p * wavelengths
-
-                    
-                if i+1 < nb_rot_levels:
-                    j1, j2 = i, i+1 #! Raie R   
-                    l, p = get_l_prob(v1, j1, v2, j2, Sigma=Sigma, sign_state=sign_state)
-                    spectrum += shape(wavelengths, l, sigma_exp) * p * wavelengths
-
-                if i > 0:   
-                    j1, j2 = i, i #! Raie Q
-                    l, p = get_l_prob(v1, j1, v2, j2, Sigma=Sigma, sign_state=sign_state)
-                    spectrum += shape(wavelengths, l, sigma_exp) * p * wavelengths
-    M=np.max(spectrum)
-    if M == 0:
-        return spectrum
-    return spectrum/M
-
+    """
+    Comme get_spectrum, en levant la dégénérescence Lambda (états e/f) et en
+    sommant sur Sigma = -S..S.
+    """
+    key = (((v1, v2),), nb_rot_levels, (-1, 1), tuple(int(s) for s in np.arange(-S, S + 1, 1)))
+    lines = get_line_list(*key)
+    return _normalize(synthesize(wavelengths, lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el,
+                                 sigma_exp=sigma_exp, shape=shape, cache_key=key))
 
 
 def dichotomy_search(func, x0, x1, tol=1e-5):
     """
     Perform a dichotomy search to find the root of a function within a specified interval.
 
-    Parameters
-    ----------
-    func : callable
-        The function for which the root is to be found.
-    x0 : float
-        The lower bound of the interval.        
-    x1 : float
-        The upper bound of the interval.
-        
-    tol : float, optional
-        The tolerance for convergence. Default is 1e-5.
-    Returns
-    -------
-    float
-        The root of the function within the specified interval.
     Raises
     ------
     ValueError
         If the function does not change sign over the interval.
     """
-    # Check if the function changes sign over the interval
-    if func(x0) * func(x1) > 0:
+    f0 = func(x0)
+    if f0 * func(x1) > 0:
         raise ValueError("Function does not change sign over the interval.")
 
     while abs(x1 - x0) > tol:
         mid = (x0 + x1) / 2
-        if func(mid) == 0:
+        fm = func(mid)
+        if fm == 0:
             return mid
-        elif func(mid) * func(x0) < 0:
+        elif fm * f0 < 0:
             x1 = mid
         else:
-            x0 = mid
+            x0, f0 = mid, fm
 
     return (x0 + x1) / 2
+
 
 def get_whole_spectrum(wavelengths, nb_vib_levels=5, nb_rot_levels=60,  T_el=300, T_rot=300, T_vib=300, sigma_exp=0.1, shape=gaussian, relative_addition=None):
     """
     Compute the whole spectrum for a given range of wavelengths based on vibrational and rotational transitions.
     Parameters:
-        wavelengths (numpy.ndarray): Array of wavelengths (in nm) over which the spectrum is computed.
-        nb_vib_levels (int, optional): Number of vibrational levels to consider. Default is 5.
+        wavelengths (numpy.ndarray): Increasing array of wavelengths (in nm) over which the spectrum is computed.
+        nb_vib_levels (int, optional): Number of vibrational levels to consider (v', v'' < nb_vib_levels). Default is 5.
         nb_rot_levels (int, optional): Number of rotational levels to consider. Default is 60.
-        T_el (float, optional): Electronic temperature in Kelvin. Default is 300.
-        T_rot (float, optional): Rotational temperature in Kelvin. Default is 300.
-        T_vib (float, optional): Vibrational temperature in Kelvin. Default is 300.
-        sigma_exp (float, optional): Standard deviation for the line shape function. Default is 0.1.
-        shape (callable, optional): Line shape function (e.g., Gaussian). Must accept arguments (wavelengths, center, sigma). Default is `gaussian`.
+        T_el, T_rot, T_vib (float, optional): Temperatures in Kelvin. Default is 300.
+        sigma_exp (float, optional): Width parameter of the line shape function. Default is 0.1.
+        shape (callable, optional): Line shape function f(wavelengths, center, sigma). Default is `gaussian`.
+        relative_addition (float, optional): if set, each line is only added on
+            ± relative_addition * sigma_exp / 2 around its center (faster for
+            very large grids, approximate).
     Returns:
         numpy.ndarray: Normalized spectrum array corresponding to the input wavelengths.
     Notes:
-        - The function calculates the spectrum by iterating over vibrational and rotational levels.
-        - It considers P, Q, and R branches of transitions and computes the corresponding probabilities and wavelengths.
-        - The spectrum is normalized by dividing by its maximum value.
-        - The `energy_function_C3P`, `energy_function_B3P`, `population_distribution_B3P`, and `get_transition_probability` functions are assumed to be defined elsewhere in the codebase.
+        Only lines whose center lies within [wavelengths[0], wavelengths[-1]] are added.
     """
-    def get_l_prob(v1, j1, v2, j2):
-        _,_,_,E_1 = energy_function_C3P(v=v1, j=j1)
-        _,_,_,E_2 = energy_function_B3P(v=v2, j=j2)
-        Delta_E = E_1 - E_2 # cm-1
-        l = 1/Delta_E * (1e7) # (nm)  longueur d'onde
-        n_1 = population_distribution_B3P(v=v1, J=j1, T_el=T_el, T_rot=T_rot, T_vib=T_vib)/ (l*10**9)
+    wavelengths = np.asarray(wavelengths, dtype=float)
+    v_pairs = tuple((a, b) for a in range(nb_vib_levels) for b in range(nb_vib_levels))
+    key = (v_pairs, nb_rot_levels, (0,), (0,))
+    lines = get_line_list(*key)
 
-        return l, get_transition_probability(l, n_1=n_1, L1=1, L2=1, v1=v1, v2=v2, J1=j1, J2=j2)
-    
-    def add_line(l, p):
-        nonlocal spectrum 
-        if l < wmin or l > wmax:
-            return
-        if relative_addition is None:
-            spectrum += shape(wavelengths, l, sigma_exp) * p * wavelengths
-        else:
-            index_middle = int(dichotomy_search(lambda x: wavelengths[int(x)]-l, 0, len(wavelengths)-1))
-            for i in range(max(0, index_middle-plage_sum), min(len(wavelengths), index_middle+plage_sum)):
-                spectrum[i] += shape(wavelengths[i], l, sigma_exp) * p * wavelengths[i]
-                
-    
-    wmin, wmax = wavelengths[0], wavelengths[-1]   
-    # print(f"wmin : {wmin}, wmax : {wmax}") 
-        
-    if relative_addition is not None: #! attention fonctionne pas si on prend une plage de donnée !!!
-        resolution = (wmax-wmin) / len(wavelengths)
-        plage_sum = int(relative_addition * sigma_exp / 2 / resolution) # plage sur laquelle on somme
-    
-    spectrum = np.zeros(len(wavelengths), dtype=float)
+    if relative_addition is None:
+        spectrum = synthesize(wavelengths, lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el,
+                              sigma_exp=sigma_exp, shape=shape, in_range_only=True, cache_key=key)
+    else:
+        wmin, wmax = wavelengths[0], wavelengths[-1]
+        centers = lines["wavelength"]
+        p = line_intensities(lines, T_rot=T_rot, T_vib=T_vib, T_el=T_el)
+        m = (centers >= wmin) & (centers <= wmax)
+        centers, p = centers[m], p[m]
+        resolution = (wmax - wmin) / len(wavelengths)
+        plage_sum = int(relative_addition * sigma_exp / 2 / resolution)
+        mid = np.clip(np.searchsorted(wavelengths, centers) - 1, 0, len(wavelengths) - 1)
+        offsets = np.arange(-plage_sum, plage_sum)
+        idx = mid[:, None] + offsets[None, :]
+        valid = (idx >= 0) & (idx < len(wavelengths))
+        idx_c = np.clip(idx, 0, len(wavelengths) - 1)
+        wl = wavelengths[idx_c]
+        contrib = shape(wl, centers[:, None], sigma_exp) * p[:, None] * wl
+        spectrum = np.bincount(idx_c[valid], weights=contrib[valid], minlength=len(wavelengths))
 
-
-    for v1 in range(0, nb_vib_levels):
-        for v2 in range(0, nb_vib_levels):
-            for i in range(0, nb_rot_levels):
-                if i-1 >= 0:
-                    j1, j2 = i, i-1 #! Raie P
-                    l, p = get_l_prob(v1, j1, v2, j2)
-                    add_line(l, p)
-
-                    
-                if i+1 < nb_rot_levels:
-                    j1, j2 = i, i+1 #! Raie R   
-                    l, p = get_l_prob(v1, j1, v2, j2)
-                    add_line(l, p)
-
-                if i > 0:   
-                    j1, j2 = i, i
-                    l, p = get_l_prob(v1, j1, v2, j2)#! Raie Q
-                    add_line(l, p)
-                                    
-    M=np.max(spectrum)
+    M = np.max(spectrum)
     if M == 0:
         print("Attention, le spectre est nul")
         print("Voici les paramètres utilisés :")
@@ -473,7 +481,5 @@ def get_whole_spectrum(wavelengths, nb_vib_levels=5, nb_rot_levels=60,  T_el=300
         print(f"\tsigma_exp : {sigma_exp}")
         print(f"\tshape : {shape}")
         print(f"\trelative_addition : {relative_addition}")
-        print(f"\twavelengths : {wavelengths}")
-        
         return spectrum
     return spectrum/M

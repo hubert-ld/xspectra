@@ -31,11 +31,20 @@ def process_spectrum(filename, output_folder, args, show_results=True):
     mask = (args.fit_limits[0] <= data[:, 0]) & (data[:, 0] <= args.fit_limits[1])
     filtered_wavelengths = data[mask, 0]
     filtered_spectrum = data[mask, 1]
-    score, T_rot_sim, elargissement, decalage = utils.get_best_fit(
-        filtered_wavelengths, filtered_spectrum, T_vib=T_vib, elargissement=0.1, w_decalage=0,
-        T_range=tuple(args.T_range), elargissement_range=tuple(args.elargissement_range), 
-        w_decalage_range=tuple(args.w_decalage_range), verbose=False, nb_steps=args.nb_steps
+    fit_kwargs = dict(
+        T_vib=T_vib, elargissement=0.1, w_decalage=0,
+        T_rot_range=tuple(args.T_range), elargissement_range=tuple(args.elargissement_range),
+        w_decalage_range=tuple(args.w_decalage_range), verbose=bool(args.verbose),
     )
+    if args.method == "lsq":
+        fit = utils.fit_spectrum(filtered_wavelengths, filtered_spectrum, nb_steps=min(args.nb_steps, 2), **fit_kwargs)
+        score, T_rot_sim, elargissement, decalage = fit["score"], fit["T_rot"], fit["elargissement"], fit["w_decalage"]
+        T_rot_sim_err = fit["uncertainties"].get("T_rot", np.nan)
+    else:
+        score, _, T_rot_sim, elargissement, decalage, _ = utils.get_best_fit(
+            filtered_wavelengths, filtered_spectrum, nb_steps=args.nb_steps, **fit_kwargs
+        )
+        T_rot_sim_err = None
     
     if args.verbose:
         print(f"Score of the fit: {score:.3f}")
@@ -46,7 +55,7 @@ def process_spectrum(filename, output_folder, args, show_results=True):
     results = {
         "T_vib (K)": T_vib,
         "T_rot (K) - R branch": f"{T_rot_R_branch:.0f} ± {T_rot_R_branch_err:.0f}",
-        "T_rot (K) - fit simulation": f"{T_rot_sim:.0f}",
+        "T_rot (K) - fit simulation": f"{T_rot_sim:.0f}" if T_rot_sim_err is None else f"{T_rot_sim:.0f} ± {T_rot_sim_err:.0f}",
         "Broadening (nm)": f"{elargissement:.3f}",
         "Wavelength Deviation (nm)": f"{decalage:.3f}",
     }
@@ -130,6 +139,7 @@ def main():
     parser.add_argument("--elargissement_range", type=float, nargs=2, default=(0.05, 0.12), help="Broadening range for the fit (default: 0.05 0.12).")
     parser.add_argument("--w_decalage_range", type=float, nargs=2, default=(-2, 2), help="Wavelength deviation range for the fit (default: -2 2).")
     parser.add_argument("--nb_steps", type=int, default=5, help="Number of steps for the fit optimization (default: 5).")
+    parser.add_argument("--method", choices=["coordinate", "lsq"], default="coordinate", help="Fit method: coordinate descent (default) or joint least squares with uncertainties.")
     
     args = parser.parse_args()
 
@@ -140,7 +150,7 @@ def main():
         # Process all files in the directory with a progress bar
 
         results = pd.DataFrame()
-        files = os.listdir(args.filename)
+        files = sorted(f for f in os.listdir(args.filename) if not f.startswith("."))
         for filename in tqdm(files, desc="Processing files"):
             output_folder = os.path.join(args.output_folder, os.path.splitext(filename)[0]) if args.output_folder else None
             file_path = os.path.join(args.filename, filename)

@@ -27,7 +27,13 @@
     - [`get_botzmann_population_distribution(T_e, omega_e, omega_chi, B)`](#get_botzmann_population_distributiont_e-omega_e-omega_chi-b)
     - [`get_hl_factor(L1, L2, J1, J2)`](#get_hl_factorl1-l2-j1-j2)
     - [`get_A(l, L1, L2, v1, v2, J1, J2)`](#get_al-l1-l2-v1-v2-j1-j2)
-    - [`get_spectrum(v1, v2, llims, nb_rot_levels, T_el, T_rot, T_vib, nb_points, sigma_exp, shape)`](#get_spectrumv1-v2-llims-nb_rot_levels-t_el-t_rot-t_vib-nb_points-sigma_exp-shape)
+    - [`get_spectrum(...)`](#get_spectrumwavelengths-v10-v20-nb_rot_levels60-t_el300-t_rot300-t_vib300-sigma_exp01-shapegaussian)
+    - [`get_whole_spectrum(...)`](#get_whole_spectrumwavelengths-nb_vib_levels5-nb_rot_levels60-t_el300-t_rot300-t_vib300-sigma_exp01-shapegaussian-relative_additionnone)
+    - [`get_line_list`, `line_intensities`, `synthesize`](#get_line_listv_pairs00-nb_rot_levels60-sign_states0-sigmas0)
+  - [Ajustement](#ajustement)
+    - [`get_best_fit(...)`](#get_best_fit)
+    - [`fit_spectrum(...)`](#fit_spectrumwavelengths-spectrum--nb_steps2)
+    - [`compute_Trot_with_branch(...)`](#compute_trot_with_branchwavelengths_target-spectrum_target-j_range8-20-certainty095-max_j25)
   - [Visualization](#visualization)
     - [`plot_spectra_with_rays(spectrum, longueurs_onde, rays, spectra_output=None)`](#plot_spectra_with_raysspectrum-longueurs_onde-rays-spectra_outputnone)
     - [`plot_scores_and_matches(atoms, scores, nb_matches, scores_output=None)`](#plot_scores_and_matchesatoms-scores-nb_matches-scores_outputnone)
@@ -437,34 +443,84 @@ print(A)  # Coefficient d'Einstein A
 
 ---
 
-### `get_spectrum(v1, v2, llims, nb_rot_levels, T_el, T_rot, T_vib, nb_points, sigma_exp, shape)`
-Génère un spectre pour une transition donnée.
+### `get_spectrum(wavelengths, v1=0, v2=0, nb_rot_levels=60, T_el=300, T_rot=300, T_vib=300, sigma_exp=0.1, shape=gaussian)`
+Spectre normalisé (max = 1) de la bande vibrationnelle `v1 -> v2` du second système positif, évalué sur la grille `wavelengths` (nm).
 
 **Paramètres :**
-- `v1` (int) : Niveau vibrationnel supérieur.
-- `v2` (int) : Niveau vibrationnel inférieur.
-- `llims` (tuple) : Limites des longueurs d'onde (min, max) en nm.
-- `nb_rot_levels` (int) : Nombre de niveaux rotationnels.
-- `T_el` (float) : Température électronique en K.
-- `T_rot` (float) : Température rotationnelle en K.
-- `T_vib` (float) : Température vibrationnelle en K.
-- `nb_points` (int) : Nombre de points dans le spectre.
-- `sigma_exp` (float) : Largeur de la gaussienne pour le lissage.
-- `shape` (callable) : Fonction de forme (e.g., gaussienne).
+- `wavelengths` (ndarray) : grille de longueurs d'onde en nm.
+- `v1`, `v2` (int) : niveaux vibrationnels haut (C) et bas (B), `v1 <= 4`.
+- `nb_rot_levels` (int) : nombre de niveaux rotationnels J' pris en compte.
+- `T_el`, `T_rot`, `T_vib` (float) : températures en K (`T_el` n'a pas d'effet sur le spectre normalisé).
+- `sigma_exp` (float) : largeur du profil de raie (écart-type pour la gaussienne).
+- `shape` (callable) : profil `f(wavelengths, centre, largeur)` : `gaussian`, `lorentzian`, `voigt`, `creneau`, `trapzezoidal`.
 
 **Exemple :**
 ```python
-from xspectra.simulation import get_spectrum, gaussian
+import numpy as np
+from xspectra.simulation import get_spectrum
 
-wavelengths, spectrum = get_spectrum(
-    v1=0, v2=0, llims=(328, 340), nb_rot_levels=60, 
-    T_el=1000, T_rot=1000, T_vib=300, nb_points=1000, 
-    sigma_exp=0.1, shape=gaussian
-)
-print(wavelengths, spectrum)  # Longueurs d'onde et intensités
+wavelengths = np.linspace(328, 340, 1000)
+spectrum = get_spectrum(wavelengths, T_rot=1000, T_vib=300, sigma_exp=0.1)
 ```
 
+### `get_whole_spectrum(wavelengths, nb_vib_levels=5, nb_rot_levels=60, T_el=300, T_rot=300, T_vib=300, sigma_exp=0.1, shape=gaussian, relative_addition=None)`
+Somme de toutes les bandes `v1, v2 < nb_vib_levels` dont les raies tombent dans `[wavelengths[0], wavelengths[-1]]` (grille croissante). `relative_addition` limite chaque raie à `± relative_addition * sigma_exp / 2` autour de son centre (approximation).
+
+### `get_spectrum_deg_free(wavelengths, S=1, v1=0, v2=0, ...)`
+Comme `get_spectrum`, avec levée de la dégénérescence Λ (états e/f) et somme sur Σ = -S..S.
+
+### `get_line_list(v_pairs=((0, 0),), nb_rot_levels=60, sign_states=(0,), Sigmas=(0,))`
+Liste vectorisée (et mise en cache) de toutes les raies : dictionnaire de tableaux `v1, v2, j1, j2, wavelength` (nm), `amplitude` (FC · HL / λ⁵), `E_vib_pop`, `E_rot_pop`.
+
+### `line_intensities(lines, T_rot=300, T_vib=300, T_el=300)`
+Intensités relatives des raies, `I ∝ FC · HL / λ⁵ · exp(-E_vib/kT_vib - E_rot/kT_rot)`, calculées en log (pas d'underflow à basse température).
+
+### `synthesize(wavelengths, lines, T_rot, T_vib, T_el, sigma_exp, shape, in_range_only=False, cache_key=None)`
+Spectre non normalisé à partir d'une liste de raies. Avec `cache_key`, la matrice des profils est gardée en cache : changer seulement les températures coûte alors un produit matrice-vecteur.
+
 ![spectre_simulation](./pictures/spectrum_simulation.png)
+
+## Ajustement
+
+### `compute_score_fit(spectrum, fit, method="sum_squares")`
+Distance entre deux spectres : `"sum_squares"`, `"sum_abs"` ou `"sum_squares_log"`.
+
+### `get_best_fit`
+
+```python
+get_best_fit(wavelengths, spectrum, T_el=1000, T_vib=907, T_rot=1000, elargissement=0.1, w_decalage=0, w_scale=1, w_scale_range=None, T_vib_range=None, T_rot_range=None, elargissement_range=None, w_decalage_range=None, verbose=False, nb_steps=10, modelisation_spectrum_function=get_spectrum, score_method="sum_squares")
+```
+
+Descente par coordonnées : à chaque passe, chaque paramètre dont la plage `*_range` est donnée est optimisé seul (méthode de Brent bornée), les autres étant fixés. La grille simulée est `w_scale * wavelengths + w_decalage`.
+
+Retourne `(score, T_vib, T_rot, elargissement, w_decalage, w_scale)`.
+
+```python
+score, T_vib, T_rot, sigma, shift, scale = utils.get_best_fit(
+    w, s, T_vib=2000, T_rot_range=(100, 1200),
+    elargissement_range=(0.05, 0.12), w_decalage_range=(-2, 2), nb_steps=5)
+```
+
+### `fit_spectrum(wavelengths, spectrum, ..., nb_steps=2)`
+Mêmes paramètres que `get_best_fit`. Fait quelques passes de descente par coordonnées puis un ajustement **joint** par moindres carrés (`scipy.optimize.least_squares`) qui tient compte des corrélations entre paramètres et fournit les incertitudes à 1σ.
+
+Retourne un dictionnaire : `score, T_vib, T_rot, elargissement, w_decalage, w_scale, uncertainties, correlation, free_parameters, success, nfev`.
+
+```python
+res = utils.fit_spectrum(w, s, T_vib=1500, T_rot_range=(100, 1200), T_vib_range=(500, 8000),
+                         elargissement_range=(0.05, 0.12), w_decalage_range=(-2, 2),
+                         modelisation_spectrum_function=sim.get_whole_spectrum)
+print(res["T_rot"], "+/-", res["uncertainties"]["T_rot"])
+```
+
+### `minimize_1d(f, a, b, tol=1e-5)` / `trichotomy(f, a, b, tol=1e-5)`
+Minimum d'une fonction unimodale sur `[a, b]` : Brent borné (scipy), ou section dorée pour `trichotomy`.
+
+### `compute_t_vib_by_ratio(spectrum, i1=529, i2=169)`
+T_vib à partir du rapport des pics (0,0) à 337,1 nm et (1,1) à 333,8 nm, pondéré par les facteurs de Franck-Condon.
+
+### `compute_Trot_with_branch(wavelengths_target, spectrum_target, J_range=(8, 20), certainty=0.95, max_J=25)`
+T_rot par régression de Boltzmann sur la branche R : `log(I λ⁴ / J)` en fonction de `B J (J+1)`. Retourne `(T_rot, incertitude)`.
 
 ## Visualization
 
@@ -583,6 +639,7 @@ python -m xspectra.bin <filename> [options]
 - `--elargissement_range`: Broadening range for the fit (default: `(0.05, 0.12)`).
 - `--w_decalage_range`: Wavelength deviation range for the fit (default: `(-2, 2)`).
 - `--nb_steps`: Number of steps for the fit optimization (default: 5).
+- `--method`: `coordinate` (coordinate descent, default) or `lsq` (joint least squares, adds the uncertainty on the fitted T_rot).
 
 #### Examples:
 1. Process a single file with default parameters:
@@ -622,15 +679,15 @@ python -m xspectra.bin <filename> [options]
 
 
 ```bash
->>> python -m xspectra.bin ./examples/data/temperature_analysis
-Processing files: 100%|█████████████████████████████████████████| 3/3 [00:09<00:00,  3.28s/it]
+>>> xspectra ./examples/data/temperature_analysis
+Processing files: 100%|██████████| 3/3 [00:00<00:00,  3.5it/s]
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
 |   T_vib (K) | T_rot (K) - R branch   |   T_rot (K) - fit simulation |   Broadening (nm) |   Wavelength Deviation (nm) | Filename   |
 +=============+========================+==============================+===================+=============================+============+
-|     808.233 | 302 ± 14               |                          255 |             0.086 |                       0.104 | 1.txt      |
+|     5167.45 | 302 ± 14               |                          332 |             0.083 |                       0.101 | 1.txt      |
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-|     823.692 | 312 ± 8                |                          269 |             0.086 |                       0.102 | 2.txt      |
+|     5872.08 | 312 ± 8                |                          379 |             0.082 |                       0.096 | 2.txt      |
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
-|     832.07  | 363 ± 16               |                          305 |             0.085 |                       0.099 | 3.txt      |
+|     6326.15 | 363 ± 16               |                          488 |             0.077 |                       0.09  | 3.txt      |
 +-------------+------------------------+------------------------------+-------------------+-----------------------------+------------+
 ```

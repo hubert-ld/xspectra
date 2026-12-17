@@ -1,3 +1,44 @@
 [build-system]
-requires = ["setuptools>=42", "wheel"]
+requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "xspectra"
+version = "0.2.0"
+description = "Spectral analysis of nitrogen plasma: N2 second positive system simulation, temperature fits, atomic line identification."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Hubert Leroux" }]
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "matplotlib>=3.7",
+    "pandas>=2.0",
+    "imageio>=2.30",
+    "tqdm>=4.60",
+    "tabulate>=0.9",
+]
+
+[project.optional-dependencies]
+atom = ["astropy>=5.0", "astroquery>=0.4.7"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+xspectra = "xspectra.bin:main"
+
+[project.urls]
+Repository = "https://github.com/hubert-ld/xspectra"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

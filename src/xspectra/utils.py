@@ -30,7 +30,7 @@ def extract_spectrum(file, cut_proportion=0.75, filter_data_value=5, normalize=T
         
         
     if cut_proportion is not None: 
-        data = cut_data(data, cut_proportion)
+        data = cut_data(data, proportion=cut_proportion)
     
     return compute_spectra(data, normalize)
 
@@ -132,67 +132,189 @@ def compute_score_fit(spectrum, fit, method="sum_squares"):
 
 def trichotomy(f, a, b, tol=1e-5):
     """
-    Trichotomy method to find the minimum of a function
+    Minimum d'une fonction unimodale sur [a, b] (recherche par section dorée).
+
+    Remplace l'ancienne trichotomie (deux évaluations par itération, réduction
+    de 1/3) : la section dorée réutilise un point à chaque itération et
+    réduit l'intervalle de 38 %, soit ~2,4x moins d'évaluations pour la même
+    tolérance.
     """
+    invphi = (np.sqrt(5) - 1) / 2
+    c = b - invphi * (b - a)
+    d = a + invphi * (b - a)
+    fc, fd = f(c), f(d)
     while (b - a) > tol:
-        c = a + (b - a) / 3
-        d = a + 2 * (b - a) / 3
-        if f(c) < f(d):
-            b = d
+        if fc < fd:
+            b, d, fd = d, c, fc
+            c = b - invphi * (b - a)
+            fc = f(c)
         else:
-            a = c
-    return (a + b) / 2 
+            a, c, fc = c, d, fd
+            d = a + invphi * (b - a)
+            fd = f(d)
+    return (a + b) / 2
+
+
+def minimize_1d(f, a, b, tol=1e-5):
+    """
+    Minimum d'une fonction unimodale sur [a, b] avec la méthode de Brent
+    bornée (interpolation parabolique + section dorée). Typiquement 3 à 5x
+    moins d'évaluations que la trichotomie pour la même tolérance absolue.
+    """
+    from scipy.optimize import minimize_scalar
+    if b <= a:
+        return a
+    res = minimize_scalar(f, bounds=(a, b), method="bounded", options={"xatol": tol})
+    return res.x
 
 
 def get_best_fit(wavelengths, spectrum, T_el=1_000, T_vib=907, T_rot=1_000, elargissement=0.1, w_decalage=0, w_scale=1, w_scale_range=None, T_vib_range=None,T_rot_range=None, elargissement_range=None, w_decalage_range=None, verbose=False, nb_steps=10, modelisation_spectrum_function=get_spectrum, score_method="sum_squares"):
     """
-    Get the best fit for the spectrum
-    On suppose que les fonctions sont convexes... pour la trichotomie
+    Ajuste le spectre simulé sur `spectrum` par descente par coordonnées.
+
+    À chaque passe (nb_steps passes), chaque paramètre dont la plage est
+    donnée est optimisé seul (recherche 1D de Brent), les autres étant fixés.
+    On suppose donc la distance unimodale en chaque paramètre sur sa plage.
+
+    Paramètres ajustables (valeur initiale / plage) :
+        T_vib / T_vib_range, T_rot / T_rot_range (K),
+        elargissement / elargissement_range (nm, paramètre du profil),
+        w_decalage / w_decalage_range (nm), w_scale / w_scale_range :
+        la grille simulée est w_scale * wavelengths + w_decalage.
+
+    Returns
+    -------
+    score, T_vib, T_rot, elargissement, w_decalage, w_scale
     """
-    # On fixe les bornes de recherche pour chaque paramètre
-    if T_rot_range is not None:
-        T_rot_min, T_rot_max = T_rot_range
-    else:
-        T_rot_min, T_rot_max = T_rot, T_rot
-        
-    if T_vib_range is not None:
-        T_vib_min, T_vib_max = T_vib_range
-    else:
-        T_vib_min, T_vib_max = T_vib, T_vib
-        
-    if elargissement_range is not None: 
-        min_elargissement, max_elargissement = elargissement_range
-    else:
-        min_elargissement, max_elargissement = elargissement, elargissement
-    if w_decalage_range is not None:
-        min_w_decalage, max_w_decalage = w_decalage_range
-    else:
-        min_w_decalage, max_w_decalage = w_decalage, w_decalage
-    if w_scale_range is not None:
-        min_w_scale, max_w_scale = w_scale_range
-    else:
-        min_w_scale, max_w_scale = w_scale, w_scale
-    
-    # On cherche la température électronique et la taille de la fente
+    wavelengths = np.asarray(wavelengths, dtype=float)
+    spectrum = np.asarray(spectrum, dtype=float)
+    params = dict(T_vib=T_vib, T_rot=T_rot, sigma_exp=elargissement, w_decalage=w_decalage, w_scale=w_scale)
+
+    def score_of(p):
+        model = modelisation_spectrum_function(p["w_scale"] * wavelengths + p["w_decalage"], T_el=T_el,
+                                               T_vib=p["T_vib"], T_rot=p["T_rot"], sigma_exp=p["sigma_exp"])
+        return compute_score_fit(spectrum, model, method=score_method)
+
+    # (nom, plage, tolérance) dans l'ordre historique
+    free = [(name, rng, tol) for name, rng, tol in [
+        ("T_vib", T_vib_range, 1e-1),
+        ("T_rot", T_rot_range, 1e-1),
+        ("sigma_exp", elargissement_range, 1e-5),
+        ("w_decalage", w_decalage_range, 1e-5),
+        ("w_scale", w_scale_range, 1e-8),
+    ] if rng is not None]
+
+    score = score_of(params)
     for i in range(nb_steps):
-        if T_vib_range is not None:
-            T_vib = trichotomy(lambda x: compute_score_fit(spectrum, modelisation_spectrum_function(w_scale*wavelengths+w_decalage, T_el=T_el, T_vib=x, T_rot=T_rot), method="sum_squares"), T_vib_min, T_vib_max,tol=1e-1)
-        if T_rot_range is not None:
-            T_rot = trichotomy(lambda x: compute_score_fit(spectrum, modelisation_spectrum_function(w_scale*wavelengths+w_decalage, T_el=T_el, T_vib=T_vib, T_rot=x), method="sum_squares"), T_rot_min, T_rot_max,tol=1e-1)
-        if w_scale_range is not None:
-            elargissement = trichotomy(lambda x: compute_score_fit(spectrum, modelisation_spectrum_function(w_scale*wavelengths+w_decalage, T_el=T_el, T_vib=T_vib, 
-        T_rot=T_rot, sigma_exp=x), method="sum_squares"), min_elargissement, max_elargissement)
-        if w_decalage_range is not None:
-            w_decalage = trichotomy(lambda x: compute_score_fit(spectrum, modelisation_spectrum_function(w_scale*wavelengths+x, T_el=T_el, T_vib=T_vib, T_rot=T_rot, sigma_exp=elargissement), method="sum_squares"), min_w_decalage, max_w_decalage)
-            
-        if w_scale_range is not None:
-            w_scale = trichotomy(lambda x: compute_score_fit(spectrum, modelisation_spectrum_function(x*wavelengths+w_decalage, T_el=T_el, T_vib=T_vib, T_rot=T_rot, sigma_exp=elargissement), method="sum_squares"), min_w_scale, max_w_scale, tol=1e-8)
-            
-        score = compute_score_fit(spectrum, modelisation_spectrum_function(w_scale*wavelengths+w_decalage, T_el=T_el, T_rot=T_rot))
+        for name, (lo, hi), tol in free:
+            def f(x, name=name):
+                q = dict(params); q[name] = x
+                return score_of(q)
+            params[name] = minimize_1d(f, lo, hi, tol=tol)
+        score = score_of(params)
         if verbose:
-            print(f"Iteration {i+1:3d} | Score: {score:8.3f} | Elargissement: {elargissement:6.2f} nm | T_vib = {T_vib:6.0f} | T_rot: {T_rot:6.0f} K | Scale {w_scale:1.8f} | Décalage: {w_decalage:4.4f} nm")
-    
-    return score, T_vib, T_rot, elargissement, w_decalage, w_scale
+            print(f"Iteration {i+1:3d} | Score: {score:8.3f} | Elargissement: {params['sigma_exp']:6.3f} nm | T_vib = {params['T_vib']:6.0f} | T_rot: {params['T_rot']:6.0f} K | Scale {params['w_scale']:1.8f} | Décalage: {params['w_decalage']:4.4f} nm")
+
+    return score, params["T_vib"], params["T_rot"], params["sigma_exp"], params["w_decalage"], params["w_scale"]
+
+
+def fit_spectrum(wavelengths, spectrum, T_el=1_000, T_vib=1_000, T_rot=300, elargissement=0.1, w_decalage=0, w_scale=1,
+                 T_vib_range=None, T_rot_range=None, elargissement_range=None, w_decalage_range=None, w_scale_range=None,
+                 modelisation_spectrum_function=get_spectrum, nb_steps=2, verbose=False):
+    """
+    Ajustement joint de tous les paramètres libres par moindres carrés
+    (scipy.optimize.least_squares, région de confiance bornée), avec
+    estimation des incertitudes à 1 sigma à partir du jacobien.
+
+    On part d'une descente par coordonnées rapide (`get_best_fit`, nb_steps
+    passes) pour se placer dans le bon bassin, puis on affine conjointement :
+    cela tient compte des corrélations entre paramètres (par exemple T_rot
+    et élargissement) que la descente par coordonnées ignore.
+
+    Mêmes paramètres que get_best_fit. Retourne un dict :
+        score, T_vib, T_rot, elargissement, w_decalage, w_scale,
+        uncertainties (dict des écarts-types des paramètres libres),
+        correlation (matrice de corrélation, ordre de `free_parameters`),
+        free_parameters, success, nfev.
+    """
+    from scipy.optimize import least_squares
+
+    wavelengths = np.asarray(wavelengths, dtype=float)
+    spectrum = np.asarray(spectrum, dtype=float)
+    ranges = dict(T_vib=T_vib_range, T_rot=T_rot_range, sigma_exp=elargissement_range,
+                  w_decalage=w_decalage_range, w_scale=w_scale_range)
+
+    if nb_steps > 0:
+        _, T_vib, T_rot, elargissement, w_decalage, w_scale = get_best_fit(
+            wavelengths, spectrum, T_el=T_el, T_vib=T_vib, T_rot=T_rot, elargissement=elargissement,
+            w_decalage=w_decalage, w_scale=w_scale, T_vib_range=T_vib_range, T_rot_range=T_rot_range,
+            elargissement_range=elargissement_range, w_decalage_range=w_decalage_range,
+            w_scale_range=w_scale_range, modelisation_spectrum_function=modelisation_spectrum_function,
+            nb_steps=nb_steps, verbose=verbose)
+    params = dict(T_vib=T_vib, T_rot=T_rot, sigma_exp=elargissement, w_decalage=w_decalage, w_scale=w_scale)
+    names = [n for n, r in ranges.items() if r is not None]
+
+    # Sur une fenêtre étroite, w_scale et w_decalage sont presque dégénérés
+    # (corrélation ~ -1). On optimise donc un décalage centré
+    # s_c = w_decalage + (w_scale - 1) * w_c, ce qui donne la même grille
+    # w_scale * (w - w_c) + w_c + s_c mais un problème bien conditionné.
+    centered = "w_decalage" in names and "w_scale" in names
+    w_c = float(np.mean(wavelengths)) if centered else 0.0
+
+    def unpack(x):
+        p = dict(params); p.update(zip(names, x))
+        if centered:
+            p["w_decalage"] = p["w_decalage"] - (p["w_scale"] - 1) * w_c
+        return p
+
+    def model(x):
+        p = unpack(x)
+        return modelisation_spectrum_function(p["w_scale"] * wavelengths + p["w_decalage"], T_el=T_el,
+                                              T_vib=p["T_vib"], T_rot=p["T_rot"], sigma_exp=p["sigma_exp"])
+
+    uncertainties, corr, success, nfev = {}, None, True, 0
+    if names:
+        lo = np.array([ranges[n][0] for n in names], dtype=float)
+        hi = np.array([ranges[n][1] for n in names], dtype=float)
+        x0 = dict(params)
+        if centered:
+            x0["w_decalage"] = params["w_decalage"] + (params["w_scale"] - 1) * w_c
+        x0 = np.clip([x0[n] for n in names], lo, hi)
+        x_scale = np.maximum((hi - lo) / 10, 1e-12)
+        res = least_squares(lambda x: model(x) - spectrum, x0, bounds=(lo, hi), x_scale=x_scale, method="trf")
+        params.update({n: unpack(res.x)[n] for n in names})
+        success, nfev = bool(res.success), int(res.nfev)
+        # Covariance ~ s^2 (J^T J)^-1
+        dof = max(len(spectrum) - len(names), 1)
+        s2 = 2 * res.cost / dof
+        try:
+            # Jacobien normalisé par colonne : les paramètres ont des échelles
+            # très différentes (K, nm, sans dimension).
+            col = np.linalg.norm(res.jac, axis=0)
+            col[col == 0] = 1.0
+            Js = res.jac / col
+            cov = np.linalg.pinv(Js.T @ Js) / np.outer(col, col) * s2
+            if centered:
+                # retour au paramétrage (w_decalage, w_scale) d'origine
+                T = np.eye(len(names))
+                T[names.index("w_decalage"), names.index("w_scale")] = -w_c
+                cov = T @ cov @ T.T
+            std = np.sqrt(np.clip(np.diag(cov), 0, None))
+            uncertainties = dict(zip(names, std))
+            with np.errstate(invalid="ignore", divide="ignore"):
+                corr = cov / np.outer(std, std)
+        except np.linalg.LinAlgError:
+            pass
+
+    best = modelisation_spectrum_function(params["w_scale"] * wavelengths + params["w_decalage"], T_el=T_el,
+                                          T_vib=params["T_vib"], T_rot=params["T_rot"], sigma_exp=params["sigma_exp"])
+    score = compute_score_fit(spectrum, best)
+    if verbose:
+        txt = " | ".join(f"{n} = {params[n]:.6g} ± {uncertainties.get(n, np.nan):.2g}" for n in names)
+        print(f"least_squares | Score: {score:8.4f} | {txt}")
+    return dict(score=score, T_vib=params["T_vib"], T_rot=params["T_rot"], elargissement=params["sigma_exp"],
+                w_decalage=params["w_decalage"], w_scale=params["w_scale"], uncertainties=uncertainties,
+                correlation=corr, free_parameters=names, success=success, nfev=nfev)
 
 def get_best_fit_random(wavelengths, spectrum, T_el=1_000, T_vib=1_000, T_rot=1_000, n=100, T_range=(100, 10_000), verbose=False):
     """

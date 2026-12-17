@@ -1,3 +1,4 @@
+import imageio.v2 as imageio
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy.constants as const
