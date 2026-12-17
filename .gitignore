@@ -19,3 +19,15 @@
 *.dvi
 *.fls
 *.fdb_latexmk
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# Claude Code (local)
+CLAUDE.md
+.claude/settings.local.json
