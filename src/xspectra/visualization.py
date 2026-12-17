@@ -140,10 +140,10 @@ def show_result_calculation_Trot(wavelengths_target, spectrum_target, J_range=(8
     fig, ax1 = plt.subplots(figsize=(12, 6))
 
     # Premier axe pour les données X et Y
-    ax1.plot(X, Y, 'o', label="Data")
-    ax1.set_xlabel(r"$B \cdot J \cdot (J + 1)$ en cm$^{-1}$")
-    ax1.set_ylabel(r"$\log\left(I \cdot \lambda^4 / J\right)$")
-    ax1.set_title("Data")
+    ax1.plot(X, Y, 'o', label="Spectrum data")
+    ax1.set_xlabel(r"$B \cdot J \cdot (J + 1)$  (cm$^{-1}$)", fontsize=16)
+    ax1.set_ylabel(r"$\log\left(I \cdot \lambda^4 / J\right)$", fontsize=16)
+    # ax1.set_title("Data")
     ax1.grid()
     ax1.legend()
 
@@ -152,7 +152,7 @@ def show_result_calculation_Trot(wavelengths_target, spectrum_target, J_range=(8
     ax2.set_xlim(ax1.get_xlim())  # Synchroniser les limites des axes
     ax2.set_xticks(X)  # Positionner les ticks sur les valeurs de X
     ax2.set_xticklabels(J)  # Associer les ticks aux valeurs de J
-    ax2.set_xlabel("Valeurs de J")
+    ax2.set_xlabel("J (quantum number)", fontsize=16)
 
     # Troisième axe pour les longueurs d'onde
     ax3 = ax1.twiny()
@@ -160,7 +160,7 @@ def show_result_calculation_Trot(wavelengths_target, spectrum_target, J_range=(8
     ax3.set_xlim(ax1.get_xlim())  # Synchroniser les limites des axes
     ax3.set_xticks(X)  # Positionner les ticks sur les valeurs de X
     ax3.set_xticklabels(np.round(L, 2), rotation=45)  # Associer les ticks aux longueurs d'onde et incliner les étiquettes
-    ax3.set_xlabel("Longueur d'onde (nm)")
+    ax3.set_xlabel("Wavelength (nm)", fontsize=16)
 
 
     def get_index(array, value):
@@ -170,17 +170,20 @@ def show_result_calculation_Trot(wavelengths_target, spectrum_target, J_range=(8
         """
         return np.where(array == value)[0][0]
 
-    ax1.axvline(X[np.where(J == J_deb)[0][0]], color='purple', linestyle='--', alpha=0.7, label="limites régression linéaire")
-    ax1.axvline(X[np.where(J == J_fin)[0][0]], color='purple', linestyle='--', alpha=0.7)
+    # Trace une région pour la régression linéaire
+    ax1.axvspan(X[get_index(J, J_deb)], X[get_index(J, J_fin)], color='yellow', alpha=0.3, label="region of regression")
+    # ax1.axvline(X[np.where(J == J_deb)[0][0]], color='purple', linestyle='--', alpha=0.7, label="")
+    # ax1.axvline(X[np.where(J == J_fin)[0][0]], color='purple', linestyle='--', alpha=0.7)
 
     # Trace la régression linéaire
     x_fit = np.linspace(X.min(), X.max(), 100)
     y_fit = slope * x_fit + intercept
-    ax1.plot(x_fit, y_fit, 'r:', label="Régression linéaire", linewidth=2)
+    ax1.plot(x_fit, y_fit, 'r:', label="linear regression", linewidth=2)
     ax1.legend()
 
-    ax1.legend(title=f"R²: {r2:.4f}")
-    ax1.annotate(f"T_rot = {T_rot:.0f} +/- {uT_rot:.0f} K", xy=(0.5, 0.9), xycoords="axes fraction", fontsize=12, ha="center", color='red')
+    # ax1.legend(title=f"R²: {r2:.4f}")
+    ax1.annotate(r"$R^2$ = "+f"{r2:.4f}", xy=(0.5, 0.7), xycoords="axes fraction", fontsize=14, ha="center")
+    ax1.annotate(r"$T_{rot} = "+f"{T_rot:.0f}"+r" \pm "+f"{uT_rot:.0f}"+r" \, K$", xy=(0.5, 0.9), xycoords="axes fraction", fontsize=14, ha="center", color='red')
 
 
     plt.tight_layout()
